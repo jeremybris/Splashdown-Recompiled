@@ -37,7 +37,7 @@ Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
     return fallback;
 }
 
-std::filesystem::path File() { return ExeDir() / kGame.settings; }
+std::filesystem::path File() { return DataDir() / kGame.settings; }
 
 }  // namespace
 
@@ -117,7 +117,9 @@ void Save() {
     std::filesystem::path tmp = File();
     tmp += ".tmp";
     std::ofstream f(tmp);
-    f << Table() << "\n";
+    // strings in double quotes, the form launchers that edit this file write and compare
+    f << toml::toml_formatter{Table(), toml::toml_formatter::default_flags & ~toml::format_flags::allow_literal_strings}
+      << "\n";
     f.close();
     if (f) MoveFileExW(tmp.c_str(), File().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }

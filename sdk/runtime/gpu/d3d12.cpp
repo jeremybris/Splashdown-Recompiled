@@ -2350,7 +2350,7 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
         if (ReadBack(bb_[bi].Get(), bb_w_, bb_h_, px)) {
             char name[32];
             snprintf(name, sizeof(name), "shot_%d.bmp", shot);
-            if (FILE* f = _wfopen((app::ExeDir() / name).c_str(), L"wb")) {
+            if (FILE* f = _wfopen((app::DataDir() / name).c_str(), L"wb")) {
                 uint32_t size = bb_w_ * bb_h_ * 4, head[13] = {size + 54, 0, 54, 40, bb_w_, uint32_t(-int32_t(bb_h_)),
                                                                1 | (32 << 16), 0, size, 2835, 2835, 0, 0};
                 fwrite("BM", 1, 2, f);

@@ -6,6 +6,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>
+
+#include <string_view>
 #include <cstdlib>
 #include <dbghelp.h>
 #include <timeapi.h>
@@ -50,7 +53,7 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
         }
         kernel::LogGuestStack(*t->ctx, 256);
     }
-    auto dir = ExeDir() / "CrashDumps";
+    auto dir = DataDir() / "CrashDumps";
     CreateDirectoryW(dir.c_str(), nullptr);
     SYSTEMTIME t;
     GetLocalTime(&t);
@@ -180,6 +183,62 @@ std::filesystem::path ExeDir() {
     return std::filesystem::path(p).parent_path();
 }
 
+std::filesystem::path DataDir() {
+    static const std::filesystem::path dir = [] {
+        const wchar_t* data = _wgetenv(L"RECOMPLAUNCHER_DATA");
+        if (!data || !*data) return ExeDir();
+        std::error_code ec;
+        std::filesystem::create_directories(data, ec);
+        return std::filesystem::path(data);
+    }();
+    return dir;
+}
+
+namespace {
+struct Arguments {
+    std::filesystem::path game;
+    bool prepare = false;
+};
+const Arguments& Args() {
+    static const Arguments args = [] {
+        Arguments a;
+        int n = 0;
+        wchar_t** v = CommandLineToArgvW(GetCommandLineW(), &n);
+        for (int i = 1; v && i < n; i++) {
+            std::wstring_view arg = v[i];
+            if (arg == L"--prepare") a.prepare = true;
+            else if (arg == L"--game" && i + 1 < n) a.game = v[++i];
+            else if (arg.starts_with(L"--game=")) a.game = arg.substr(7);
+        }
+        if (v) LocalFree(v);
+        return a;
+    }();
+    return args;
+}
+}  // namespace
+
+std::filesystem::path GameArg() { return Args().game; }
+bool PrepareMode() { return Args().prepare; }
+
+void Say(const std::string& line) {
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!out || out == INVALID_HANDLE_VALUE) return;
+    std::string text = line + "\n";
+    DWORD written = 0;
+    WriteFile(out, text.data(), DWORD(text.size()), &written, nullptr);
+}
+
+void Tell(const wchar_t* text) {
+    if (!PrepareMode()) {
+        MessageBoxW(nullptr, text, kGame.short_title, MB_ICONERROR);
+        return;
+    }
+    int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+    std::string utf8(n > 0 ? n - 1 : 0, 0);
+    if (n > 1) WideCharToMultiByte(CP_UTF8, 0, text, -1, utf8.data(), n, nullptr, nullptr);
+    Say(utf8);
+}
+
 int Instance() {
     static const int n = [] {
         const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--instance");
@@ -262,7 +321,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
     std::string log = app::kGame.log;
     if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
-    logx::Init((app::ExeDir() / "logs").string(), log, relaunched);
+    logx::Init((app::DataDir() / "logs").string(), log, relaunched);
     app::Load();
     if (app::kGame.init) app::kGame.init();
     if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
@@ -270,6 +329,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     app::GameFiles game;
     if (!app::FindGame(game)) return 1;
+    if (app::PrepareMode()) {
+        int code = app::PrepareGameCodeOnly(game);
+        logx::Flush();
+        return code;
+    }
     if (!app::PrepareGameCode(game)) return 1;
 
     bool splash = app::OpenSplash(), handover = app::StartHandover();
@@ -311,7 +375,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
     if (app::Instance())
         SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
-    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::ExeDir() / hdd).string())) {
+    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::DataDir() / hdd).string())) {
         MessageBoxW(app::g_hwnd, L"The game failed to start, see the log in the logs folder.", app::kGame.short_title,
                     MB_ICONERROR);
         return 1;

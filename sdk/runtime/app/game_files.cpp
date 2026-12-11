@@ -71,10 +71,18 @@ std::string Sha1(const std::vector<uint8_t>& data) {
 }
 
 bool FindGame(GameFiles& game) {
-    fs::path assets = FindAssets();
+    // --game: that copy alone, a disc image or the folder with the xbe; else the assets folder
+    fs::path assets = FindAssets(), given = GameArg();
     std::vector<fs::path> isos;
     std::error_code ec;
-    if (!assets.empty())
+    if (!given.empty()) {
+        if (fs::is_directory(given, ec)) {
+            assets = given;
+        } else {
+            assets = given.parent_path();
+            isos.push_back(given);
+        }
+    } else if (!assets.empty())
         for (auto& e : fs::directory_iterator(assets, ec)) {
             std::wstring ext = e.path().extension().wstring();
             std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return wchar_t(std::towlower(c)); });
@@ -104,7 +112,8 @@ bool FindGame(GameFiles& game) {
     };
 
     std::vector<uint8_t> xbe;
-    if (!assets.empty() && ReadHostFile(assets / IMAGE_XBE, xbe) && consider(assets, std::move(xbe), nullptr)) return true;
+    bool folder = !assets.empty() && (given.empty() || assets == given);
+    if (folder && ReadHostFile(assets / IMAGE_XBE, xbe) && consider(assets, std::move(xbe), nullptr)) return true;
     for (const fs::path& iso : isos) {
         auto disc = std::make_unique<kernel::Disc>();
         std::string error;
@@ -120,7 +129,14 @@ bool FindGame(GameFiles& game) {
     }
 
     if (other_name.empty()) {
-        MessageBoxW(nullptr, kGame.missing, kGame.short_title, MB_ICONERROR);
+        if (PrepareMode()) Say("wrong-input game That is not a copy of the game: it has no " IMAGE_XBE ".");
+        else if (!given.empty())
+            Tell((given.wstring() + L" is not a copy of the game: it has no " + fs::path(IMAGE_XBE).wstring() + L".").c_str());
+        else Tell(kGame.missing);
+        return false;
+    }
+    if (PrepareMode()) {  // nobody to ask
+        Say("wrong-input game That is a different release of the game than this build was made for.");
         return false;
     }
     std::wstring text = other_name.filename().wstring() +

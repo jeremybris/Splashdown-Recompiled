@@ -129,7 +129,7 @@ fs::path CodeDll(const Image& image) { return ExeDir() / (image.exe + L".dll"); 
 // beside the DLL, so deleting the compiler folder keeps it
 fs::path StampFile(const Image& image) { return ExeDir() / (image.exe + L"_built.txt"); }
 std::wstring Quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
-fs::path CompileLog() { return ExeDir() / "logs" / "compile.log"; }
+fs::path CompileLog() { return DataDir() / "logs" / "compile.log"; }
 
 // keeps the failed step for the message the player sees; false, to return
 bool RecordFailure(const std::wstring& what) {
@@ -419,6 +419,11 @@ bool Link(const Target& target, Processes& run) {
 }
 
 bool Build(std::vector<Target>& targets) {
+    // a build cut short must not look finished: the stamp goes first and comes back with the linked DLL
+    for (const Target& target : targets) {
+        std::error_code ec;
+        fs::remove(StampFile(*target.image), ec);
+    }
     Processes run;
     if (!Translate(targets, run)) return false;
     std::vector<Job> jobs;
@@ -749,7 +754,70 @@ bool BuildWithWindow(std::vector<Target>& targets) {
     return ok && g_start;
 }
 
+std::string Utf8(const std::wstring& text) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
 }  // namespace
+
+// The launcher's setup step (--prepare): no window, nothing asked. Progress goes to standard output as
+// "progress <0-1> <text>" lines, a failure as its reason last, and the exit code says which.
+int PrepareGameCodeOnly(const GameFiles& game) {
+    std::wstring mutex_name = std::wstring(kGame.name) + L"-GameCode";
+    HANDLE lock = CreateMutexW(nullptr, FALSE, mutex_name.c_str());
+    WaitForSingleObject(lock, INFINITE);
+    std::vector<Image> images = Images();
+    std::vector<Target> stale = StaleTargets(game, images);
+    int code = 0;
+    if (stale.empty()) {
+        Say("progress 1 Already built");
+    } else if (std::wstring blocker = Blocker(stale); !blocker.empty()) {
+        Say(Utf8(blocker));
+        code = 1;
+    } else {
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        std::atomic<bool> finished{false};
+        bool ok = false;
+        std::thread worker([&] {
+            ok = Build(stale);
+            finished = true;
+        });
+        std::string last;
+        int64_t said = 0;
+        while (!finished) {
+            char number[16];
+            // translating and linking are short ends of the bar, compiling the middle
+            float at = g_progress.stage == Stage::Translating ? 0.0f
+                       : g_progress.stage == Stage::Compiling ? 0.02f + 0.96f * Fraction()
+                                                              : 0.99f;
+            snprintf(number, sizeof number, "%.3f", at);
+            std::string text = Utf8(StageText());
+            if (std::wstring left = TimeLeftText(); !left.empty()) text += ". " + Utf8(left);
+            std::string line = std::string("progress ") + number + " " + text;
+            if (line != last || NowMs() - said > 60000) {  // a line a minute at least, so the step never looks stuck
+                Say(line);
+                last = line;
+                said = NowMs();
+            }
+            Sleep(250);
+        }
+        worker.join();
+        SetThreadExecutionState(ES_CONTINUOUS);
+        if (ok) {
+            Say("progress 1 The game's code is built");
+        } else {
+            if (std::wstring tail = CompileLogTail(); !tail.empty()) Say(Utf8(tail));
+            Say("Preparing the game failed. " + Utf8(g_failure) + " The full details are in logs\\compile.log.");
+            code = 1;
+        }
+    }
+    ReleaseMutex(lock);
+    CloseHandle(lock);
+    return code;
+}
 
 bool PrepareGameCode(const GameFiles& game) {
     // one build at a time: a second copy of the game started meanwhile waits for it, then finds the DLL current
