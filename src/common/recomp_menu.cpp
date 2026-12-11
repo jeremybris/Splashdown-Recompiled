@@ -19,6 +19,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
@@ -42,9 +43,10 @@ double Now() {
     return std::chrono::duration<double>(Clock::now() - start).count();
 }
 
-enum Row { kDisplay, kResolution, kWidescreen, kRenderScale, kVsync, kFpsCap, kAniso, kSkipIntros, kRows };
+enum Row { kDisplay, kResolution, kWidescreen, kRenderScale, kVsync, kFpsCap, kAniso, kSkipIntros, kQuit, kRows };
 const char* const kRowNames[kRows] = {"Display Mode", "Resolution", "Widescreen", "Render Scale",
-                                      "VSync",        "FPS Cap",    "Texture Filtering", "Skip Intros"};
+                                      "VSync",        "FPS Cap",    "Texture Filtering", "Skip Intros",
+                                      "Quit Game"};
 const char* const kRowHelp[kRows] = {
     "Windowed, borderless (fills the screen at the desktop's mode) or fullscreen.",
     "The size of the window, or of the picture in borderless and fullscreen.",
@@ -54,6 +56,7 @@ const char* const kRowHelp[kRows] = {
     "The most frames shown each second. The game plays at the same speed at any setting. VSync also limits it.",
     "Anisotropic filtering sharpens textures seen at a slant.",
     "Skips the logo videos, the legal and music screens and the intro movie at startup.",
+    "Closes the game. Progress the game has not saved yet is lost.",
 };
 
 const uint32_t kScales[] = {50, 75, 100, 150, 200, 300};
@@ -69,6 +72,7 @@ std::mutex g_lock;  // everything below
 bool g_open = false;
 bool g_wait_release = false;  // the game gets no input until every button is up
 int g_sel = 0;
+bool g_quit_armed = false;  // Quit Game got A once and asks for it again
 uint32_t g_prev = 0;  // buttons held at the last poll
 double g_repeat_at = 0;
 double g_apply_at = 0;  // a display change waits for the presses to stop, so stepping through a list switches once
@@ -191,6 +195,7 @@ std::string Value(int row) {
             std::snprintf(b, sizeof b, "%ux anisotropic", s.aniso);
             return b;
         case kSkipIntros: return g_skip_intros ? "On" : "Off";
+        case kQuit: return g_quit_armed ? "Press A again to quit" : "";
     }
     return "";
 }
@@ -264,6 +269,7 @@ void OnOptionsMenuButton() {
     BuildModes();
     g_open = true;
     g_sel = 0;
+    g_quit_armed = false;
     g_prev = ~0u;  // what is held now is no press
     g_apply_at = 0;
     LOGI("recomp: settings menu opened");
@@ -295,8 +301,20 @@ void Pad(int port, input::Pad& p) {
             g_prev = held;
             if (pressed & kUp) g_sel = (g_sel + kRows - 1) % kRows;
             if (pressed & kDown) g_sel = (g_sel + 1) % kRows;
-            if (pressed & kLeft) Change(g_sel, -1);
-            if (pressed & (kRight | kAccept)) Change(g_sel, 1);
+            if (g_sel != kQuit || (pressed & ~kAccept)) g_quit_armed &= !pressed;
+            if (g_sel == kQuit) {
+                // A twice: the settings are saved and the window closes as from its close button
+                if ((pressed & kAccept) && !std::exchange(g_quit_armed, true)) pressed &= ~kAccept;
+                if (pressed & kAccept) {
+                    LOGI("recomp: quit from the settings menu");
+                    CloseLocked();
+                    PostMessageW(static_cast<HWND>(app::Window()), WM_CLOSE, 0, 0);
+                    pressed = 0;
+                }
+            } else {
+                if (pressed & kLeft) Change(g_sel, -1);
+                if (pressed & (kRight | kAccept)) Change(g_sel, 1);
+            }
             if (g_apply_at && now >= g_apply_at) {
                 g_apply_at = 0;
                 app::ApplyDisplay();
@@ -358,7 +376,7 @@ void Ui(double) {
     dl->AddRect({px, py}, {px + pw, py + ph}, IM_COL32(90, 170, 255, 255), 14 * u, 0, 2.5f * u);
     text(px + 22 * u, py + 12 * u, 30 * u, kWhite, "Recomp Settings");
 
-    float row_h = 31 * u, ry = py + 62 * u, size = 19 * u;
+    float row_h = 28 * u, ry = py + 62 * u, size = 19 * u;
     for (int i = 0; i < kRows; i++, ry += row_h) {
         bool cur = i == sel;
         ImVec2 a{px + 16 * u, ry}, b{px + pw - 16 * u, ry + row_h - 5 * u};
@@ -367,12 +385,12 @@ void Ui(double) {
         float ty = ry + (row_h - 5 * u - size) / 2 - size * 0.08f;
         dl->AddText(font, size, {a.x + 12 * u, ty}, col, kRowNames[i]);
         std::string v = Value(i);
-        if (cur) v = "<  " + v + "  >";
+        if (cur && i != kQuit) v = "<  " + v + "  >";
         ImVec2 vs = font->CalcTextSizeA(size, FLT_MAX, 0, v.c_str());
         dl->AddText(font, size, {b.x - 12 * u - vs.x, ty}, col, v.c_str());
     }
     text(px + 22 * u, ry + 8 * u, 15 * u, IM_COL32(200, 225, 255, 255), kRowHelp[sel], pw - 44 * u);
-    text(px + 22 * u, py + ph - 30 * u, 15 * u, kWhite, "Up/Down: select     Left/Right: change     B: back");
+    text(px + 22 * u, py + ph - 30 * u, 15 * u, kWhite, "Up/Down: select     Left/Right: change     A: choose     B: back");
 }
 
 }  // namespace recomp

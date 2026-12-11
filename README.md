@@ -31,7 +31,7 @@ straight to the main menu. Set `SPLASHDOWN_INTRO=1` in the environment to show t
 
 Recomp Settings: on the game's Options page press Y (S on the keyboard). The menu changes the display mode,
 resolution, widescreen, render scale, VSync, FPS cap, texture filtering and whether the startup videos and screens are
-skipped. Changes apply at once and are saved to `settings.toml`. Widescreen (16:9) widens the 3D view and keeps the HUD, menus and
+skipped. Changes apply at once and are saved to `settings.toml`. Its last row, Quit Game, closes the game (press A twice). Widescreen (16:9) widens the 3D view and keeps the HUD, menus and
 text at their proper shape: menus sit in the middle of the picture over a background that still fills it, and in
 a race the HUD keeps to its corners (while paused it moves to the middle with the pause menu). Auto turns it on when the resolution is 3:2 or wider.
 
