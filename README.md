@@ -1,0 +1,121 @@
+# Splashdown (Xbox, USA) — static recompilation for Windows
+
+A native Windows build of Splashdown (title ID 4947001B, XDK 4531) made with
+[XboxXBERecomp](https://github.com/TGP482/XboxXBERecomp): the game's x86 code is translated to C++ and linked
+against a runtime that replaces the Xbox kernel, Direct3D 8, DirectSound and input.
+
+No game data is part of this project. `assets/` is your own disc image, extracted.
+
+## Status
+
+Verified by scripted runs (see `docs/progress/`):
+
+- Boots through the intro video, logos, legal screen and title screen
+- Menus: Arcade, course preview videos, racer select, loading screen
+- Racing on Maui: track, water, rider, opponents, HUD, wake and spray, about 60 fps at 1280x960
+- Throttle and steering respond; music and sound effects load and the audio device opens
+
+Not yet checked: how the audio actually sounds, other courses and modes, finishing a race, save games,
+long sessions.
+
+## Run
+
+Build it first (see Build), then start `Splashdown.exe` in the build directory. It reads the game from the
+`assets` folder beside it; `settings.toml` beside it holds the window size and renderer.
+
+The Atari and Rainbow Studios logo videos, the legal screen, the intro movie and the "Featuring Music By" screen
+are skipped, along with a 5 second minimum wait the game enforces while it loads the menus, so the game goes
+straight to the main menu. Set `SPLASHDOWN_INTRO=1` in the environment to show them.
+
+Recomp Settings: on the game's Options page press Y (S on the keyboard). The menu changes the display mode,
+resolution, widescreen, render scale, VSync, FPS cap, texture filtering and whether the startup videos and screens are
+skipped. Changes apply at once and are saved to `settings.toml`. Widescreen (16:9) widens the 3D view and keeps the HUD, menus and
+text at their proper shape: menus sit in the middle of the picture over a background that still fills it, and in
+a race the HUD keeps to its corners (while paused it moves to the middle with the pause menu). Auto turns it on when the resolution is 3:2 or wider.
+
+Controllers: plug one in before or during play. The first is player 1 (together with the keyboard), up to four.
+Xbox, PlayStation and Switch pads are read through SDL; if SDL finds none, Windows XInput is used instead.
+The buttons keep their positions (A/B/X/Y, or cross/circle/square/triangle), the bumpers are White (left) and
+Black (right), the triggers, sticks, d-pad, Start and Back map directly, and rumble is passed through.
+Rumble is sent through SDL and through XInput. A controller and its rumble have been confirmed working in a
+race.
+
+Keyboard (controller 1, when the game window has focus):
+
+| Key | Button |
+| --- | --- |
+| Arrows | D-pad |
+| Enter | Start |
+| Backspace | Back |
+| Z or Space | A (throttle, accept) |
+| X or Esc | B (back) |
+| A / S | X / Y |
+| Q / W | Left / right trigger |
+| 1 / 2 | White / black |
+| I J K L | Right stick |
+
+## Build
+
+Needs Visual Studio 2022 Build Tools (C++), CMake, Ninja and LLVM clang, and your own copy of the game:
+extract your disc image into `assets/` (`python tools/xiso_extract.py -o assets <image.iso>`), so that
+`assets/default.xbe` exists.
+
+The build directory must have a short path: CMake's fetched dependencies exceed Windows' 260 character limit
+otherwise.
+
+```
+cmake --preset release -B C:\sd
+cmake --build C:\sd
+```
+
+Make `C:\sd\assets` a link to (or copy of) `assets/`, then run `C:\sd\Splashdown.exe`. The first start after the
+executable changes relinks `Splashdown.dll` (a minute or two).
+
+After changing `config/game.toml`, the recompiler runs again as part of the build.
+
+## Layout
+
+- `config/game.toml` — symbol addresses for the XDK 4531 libraries in this executable, data addresses, extra
+  function entry points
+- `sdk/` — XboxXBERecomp at commit 4a07436b, with the changes listed below
+- `sdk/xdk/4531/layout.toml` — Direct3D device and DirectSound structure offsets for XDK 4531 (new)
+- `src/game/hooks.cpp` — game hooks (`[[hook]]` entries in `config/game.toml`): the startup skips, the widescreen
+  projection and 2D layout, the Recomp Settings entry on the Options page
+- `src/common/recomp_menu.cpp` — the Recomp Settings menu (an overlay drawn with ImGui)
+- `src/common/keyboard.cpp` — keyboard as controller 1, and scripted input for tests
+- `generated/` — recompiler output, made by the build (not in the repository)
+- `tools/` — disc extraction, XBE inspection, disassembly, symbol merge
+
+## Changes to the SDK
+
+XDK 4531 is older than anything the SDK supported; these were needed for this game.
+
+- Render state numbering for 4531 (`RenderState_DeferredFirst`, `ComplexFirst`, `NoSampleAlpha` layout keys)
+- `D3DDevice_SetVertexShaderConstant` (not inlined in 4531), `SetRenderState_ZBias`
+- A vertex program loaded over the selected slot takes effect without another select (the riders' skinning)
+- Pushed command buffers may hold indexed draws (`RunPushBuffer` replays the water grid's triangle strip)
+- Render targets and depth surfaces bound as vertex streams: the GPU's result is copied back to game memory,
+  a frame late and without waiting; depth as D24S8, from a z or a w buffer (the water grid's wave data)
+- Screen space vertex programs no longer take the separable clip depth path (the UI was invisible)
+- DirectSound: cone, distance, rolloff and doppler setters for buffers and streams, speaker config override
+- `aspect` setting (0 by the output's shape, 1 4:3, 2 16:9) behind `app::Widescreen()`
+- Tests: `gpu::g_window_shot` saves the presented picture, overlay included (Direct3D 12 only)
+- Controllers: Windows XInput is read when SDL finds no controller, and rumble also goes to XInput
+  (`runtime/core/input.cpp`)
+- `XInputOpen` fails on an empty port, as on the console. The game opens all four ports at boot and reads a
+  failed `XInputGetState` as success, so every press was repeated on four ports and the menu selection
+  wrapped back to where it started
+- Disk size reported below 4 GiB (the game reads only the low dword and thought the disk was full)
+- Diagnostics: `XBE_VERBOSE`, `XBE_CAPTURE_FRAME=n,n`, `XBE_DUMP_PUSHBUFFER=dir`, `XBE_BACKGROUND`,
+  dropped-draw logging, more detail in frame captures
+
+## Testing without touching the keyboard
+
+```
+set SPLASHDOWN_INPUT=30:start 36:a 42:a 50:a 62:a:40 70:left:3
+set XBE_CAPTURE_DIR=cap
+set XBE_CAPTURE_FRAME=3300,3700
+Splashdown.exe
+```
+
+`time:button` presses for 0.2 s, `time:button:seconds` holds. Captured frames are the game's own render output.
