@@ -1,5 +1,7 @@
 # Splashdown (Xbox, USA) — static recompilation for Windows
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native Windows build of Splashdown (title ID 4947001B, XDK 4531) made with
 [XboxXBERecomp](https://github.com/TGP482/XboxXBERecomp): the game's x86 code is translated to C++ and linked
 against a runtime that replaces the Xbox kernel, Direct3D 8, DirectSound and input.
@@ -54,6 +56,21 @@ Keyboard (controller 1, when the game window has focus):
 | 1 / 2 | White / black |
 | I J K L | Right stick |
 
+## RecompLauncher
+
+`recomplauncher.json` (at the top of each release zip) lets [RecompLauncher](https://recomplauncher.com) set the
+game up: the player picks their disc image or game folder, the launcher builds the game's code from it and starts
+the game, and the settings above show on the game's page. For that the executable takes:
+
+- `--game <path>` (or `--game=<path>`): the player's copy, a disc image (.iso) or the folder with `default.xbe`,
+  in place of the `assets` folder
+- `--prepare`: builds the game's code without a window, prints `progress <0-1> <text>` lines and exits with 0
+  when it is built (or already was)
+- `RECOMPLAUNCHER_DATA` in the environment: the folder for everything the game writes (`settings.toml`, `hdd`
+  with the saves, `logs`, `CrashDumps`, `textures`) instead of the folder of the executable
+
+Without them nothing changes. `release.bat v1.0.0` makes `Splashdown-v1.0.0-Windows-x64.zip`.
+
 ## Build
 
 Needs Visual Studio 2022 Build Tools (C++), CMake, Ninja and LLVM clang, and your own copy of the game:
@@ -82,6 +99,7 @@ After changing `config/game.toml`, the recompiler runs again as part of the buil
 - `src/game/hooks.cpp` — game hooks (`[[hook]]` entries in `config/game.toml`): the startup skips, the widescreen
   projection and 2D layout, the Recomp Settings entry on the Options page
 - `src/common/recomp_menu.cpp` — the Recomp Settings menu (an overlay drawn with ImGui)
+- `recomplauncher.json` — what RecompLauncher needs to set the game up and show its settings
 - `src/common/keyboard.cpp` — keyboard as controller 1, and scripted input for tests
 - `generated/` — recompiler output, made by the build (not in the repository)
 - `tools/` — disc extraction, XBE inspection, disassembly, symbol merge
@@ -105,6 +123,8 @@ XDK 4531 is older than anything the SDK supported; these were needed for this ga
 - `XInputOpen` fails on an empty port, as on the console. The game opens all four ports at boot and reads a
   failed `XInputGetState` as success, so every press was repeated on four ports and the menu selection
   wrapped back to where it started
+- RecompLauncher: `--game`, `--prepare` and `RECOMPLAUNCHER_DATA` (`app::GameArg`, `PrepareMode`, `DataDir`),
+  the build stamp removed before a build starts, settings strings saved in double quotes
 - Disk size reported below 4 GiB (the game reads only the low dword and thought the disk was full)
 - Diagnostics: `XBE_VERBOSE`, `XBE_CAPTURE_FRAME=n,n`, `XBE_DUMP_PUSHBUFFER=dir`, `XBE_BACKGROUND`,
   dropped-draw logging, more detail in frame captures
