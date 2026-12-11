@@ -1,0 +1,555 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Splashdown",
+  "repo": "jeremybris/Splashdown-Recompiled",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your copy of Splashdown for Xbox, the USA release: its disc image (.iso), or its folder with default.xbe.",
+      "help": "The game's code is built from your copy on this PC the first time, which takes a few minutes.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso"
+          ]
+        },
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "file": "default.xbe",
+        "xdvdfs": "default.xbe"
+      },
+      "dumps": [
+        {
+          "name": "USA",
+          "size": 7825162240,
+          "crc32": "a2daf147"
+        }
+      ]
+    }
+  ],
+  "start": {
+    "program": [
+      "Splashdown.exe"
+    ],
+    "args": [
+      "--game={input:game}"
+    ]
+  },
+  "prepare": {
+    "program": [
+      "Splashdown.exe"
+    ],
+    "args": [
+      "--prepare",
+      "--game={input:game}"
+    ],
+    "label": "Building the game's code from your copy",
+    "done": [
+      "{install}/Splashdown.dll",
+      "{install}/Splashdown_built.txt"
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [
+        {
+          "path": "{data}/settings.toml"
+        }
+      ]
+    }
+  ],
+  "saves": [
+    "{data}/hdd/E/UDATA",
+    "{data}/hdd/E/TDATA",
+    "{data}/settings.toml"
+  ],
+  "folders": {
+    "saves": [
+      {
+        "path": "{data}/hdd/E"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/logs"
+      }
+    ],
+    "mods": [
+      {
+        "path": "{data}/textures"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "mods",
+      "label": "Open Mods Folder",
+      "help": "Replacement textures go in its replacement folder.",
+      "open": "mods"
+    },
+    {
+      "id": "logs",
+      "label": "Open Logs Folder",
+      "open": "logs"
+    }
+  ],
+  "exit_codes": {
+    "1": "The game could not start: your copy was not found, or the game's code could not be built or loaded. The log in its logs folder says which."
+  },
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": {
+        "d3d12": "11_0",
+        "d3d11": "11_0",
+        "vulkan": "1.3"
+      }
+    }
+  },
+  "looks": {
+    "graphics_key": "renderer",
+    "in": "main"
+  },
+  "settings": [
+    {
+      "id": "display",
+      "label": "Display mode",
+      "help": "Borderless fills the screen at the desktop's resolution. Fullscreen and Windowed use Resolution.",
+      "choices": [
+        {
+          "label": "Borderless",
+          "set": {
+            "display_mode": "\"borderless\""
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "display_mode": "\"fullscreen\""
+          }
+        },
+        {
+          "label": "Windowed",
+          "set": {
+            "display_mode": "\"windowed\""
+          }
+        }
+      ],
+      "defaults": {
+        "display_mode": "\"borderless\""
+      },
+      "group": "Display"
+    },
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "help": "The size of the window, or of the picture in fullscreen. Desktop uses your screen's own.",
+      "choices": [
+        {
+          "label": "Desktop",
+          "set": {
+            "width": "0",
+            "height": "0"
+          }
+        },
+        {
+          "label": "640 x 480",
+          "set": {
+            "width": "640",
+            "height": "480"
+          }
+        },
+        {
+          "label": "800 x 600",
+          "set": {
+            "width": "800",
+            "height": "600"
+          }
+        },
+        {
+          "label": "1024 x 768",
+          "set": {
+            "width": "1024",
+            "height": "768"
+          }
+        },
+        {
+          "label": "1280 x 720",
+          "set": {
+            "width": "1280",
+            "height": "720"
+          }
+        },
+        {
+          "label": "1280 x 960",
+          "set": {
+            "width": "1280",
+            "height": "960"
+          }
+        },
+        {
+          "label": "1440 x 1080",
+          "set": {
+            "width": "1440",
+            "height": "1080"
+          }
+        },
+        {
+          "label": "1600 x 900",
+          "set": {
+            "width": "1600",
+            "height": "900"
+          }
+        },
+        {
+          "label": "1920 x 1080",
+          "set": {
+            "width": "1920",
+            "height": "1080"
+          }
+        },
+        {
+          "label": "2560 x 1440",
+          "set": {
+            "width": "2560",
+            "height": "1440"
+          }
+        },
+        {
+          "label": "3840 x 2160",
+          "set": {
+            "width": "3840",
+            "height": "2160"
+          }
+        }
+      ],
+      "defaults": {
+        "width": "0",
+        "height": "0"
+      },
+      "group": "Display"
+    },
+    {
+      "id": "widescreen",
+      "label": "Widescreen",
+      "help": "16:9 shows more of the course to the sides and keeps the HUD and menus in shape. Auto follows the resolution.",
+      "choices": [
+        {
+          "label": "Auto",
+          "set": {
+            "aspect": "0"
+          }
+        },
+        {
+          "label": "Off (4:3)",
+          "set": {
+            "aspect": "1"
+          }
+        },
+        {
+          "label": "On (16:9)",
+          "set": {
+            "aspect": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "aspect": "0"
+      },
+      "group": "Display"
+    },
+    {
+      "id": "render_scale",
+      "label": "Render scale",
+      "help": "How sharp the game is drawn, as a share of the picture's height. Higher needs a faster graphics card.",
+      "choices": [
+        {
+          "label": "50%",
+          "set": {
+            "render_percent": "50"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "render_percent": "75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "render_percent": "100"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "render_percent": "150"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "render_percent": "200"
+          }
+        },
+        {
+          "label": "300%",
+          "set": {
+            "render_percent": "300"
+          }
+        }
+      ],
+      "defaults": {
+        "render_percent": "100"
+      },
+      "group": "Display"
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "help": "Waits for the display before showing each frame, which stops tearing. It also limits the frame rate to the display's.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vsync": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vsync": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "vsync": "true"
+      },
+      "group": "Display"
+    },
+    {
+      "id": "fps_cap",
+      "label": "FPS cap",
+      "help": "The most frames shown each second. The console's rate is 60, and the game plays at the same speed at any setting.",
+      "choices": [
+        {
+          "label": "60",
+          "set": {
+            "fps_cap": "60"
+          }
+        },
+        {
+          "label": "90",
+          "set": {
+            "fps_cap": "90"
+          }
+        },
+        {
+          "label": "120",
+          "set": {
+            "fps_cap": "120"
+          }
+        },
+        {
+          "label": "144",
+          "set": {
+            "fps_cap": "144"
+          }
+        },
+        {
+          "label": "165",
+          "set": {
+            "fps_cap": "165"
+          }
+        },
+        {
+          "label": "240",
+          "set": {
+            "fps_cap": "240"
+          }
+        },
+        {
+          "label": "Display refresh rate",
+          "set": {
+            "fps_cap": "1"
+          }
+        },
+        {
+          "label": "Unlimited",
+          "set": {
+            "fps_cap": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "fps_cap": "60"
+      },
+      "group": "Display"
+    },
+    {
+      "id": "filtering",
+      "label": "Texture filtering",
+      "help": "Anisotropic filtering sharpens textures seen at a slant.",
+      "choices": [
+        {
+          "label": "Game default",
+          "set": {
+            "anisotropic_filtering": "0"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "anisotropic_filtering": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "anisotropic_filtering": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "anisotropic_filtering": "8"
+          }
+        },
+        {
+          "label": "16x",
+          "set": {
+            "anisotropic_filtering": "16"
+          }
+        }
+      ],
+      "defaults": {
+        "anisotropic_filtering": "0"
+      },
+      "group": "Display"
+    },
+    {
+      "id": "skip_intros",
+      "label": "Skip intros",
+      "help": "Skips the logo videos, the legal and music screens and the intro movie when the game starts.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "skip_intros": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "skip_intros": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "skip_intros": "true"
+      },
+      "group": "Game"
+    },
+    {
+      "id": "audio",
+      "label": "Audio output",
+      "help": "Automatic follows your sound device.",
+      "choices": [
+        {
+          "label": "Automatic",
+          "set": {
+            "audio_output": "0"
+          }
+        },
+        {
+          "label": "Stereo",
+          "set": {
+            "audio_output": "1"
+          }
+        },
+        {
+          "label": "Surround",
+          "set": {
+            "audio_output": "2"
+          }
+        },
+        {
+          "label": "Mono",
+          "set": {
+            "audio_output": "3"
+          }
+        }
+      ],
+      "defaults": {
+        "audio_output": "0"
+      },
+      "group": "Game"
+    },
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "help": "What the game draws with. Change it only if the picture is wrong or the game does not start.",
+      "choices": [
+        {
+          "label": "Direct3D 12",
+          "set": {
+            "renderer": "\"d3d12\""
+          }
+        },
+        {
+          "label": "Direct3D 11",
+          "set": {
+            "renderer": "\"d3d11\""
+          }
+        },
+        {
+          "label": "Vulkan",
+          "set": {
+            "renderer": "\"vulkan\""
+          }
+        }
+      ],
+      "defaults": {
+        "renderer": "\"d3d12\""
+      },
+      "group": "Advanced"
+    },
+    {
+      "id": "custom_textures",
+      "label": "Replacement textures",
+      "help": "Uses the images in the mods folder's replacement folder in place of the game's textures.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "custom_textures": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "custom_textures": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "custom_textures": "true"
+      },
+      "group": "Advanced"
+    }
+  ],
+  "groups": [
+    {
+      "id": "Advanced",
+      "advanced": true
+    }
+  ]
+}
