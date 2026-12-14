@@ -1,3 +1,4 @@
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -5,6 +6,19 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <dlfcn.h>
+
+#include <cstdio>
+// the code is a shared object: its tables by name, as on Windows
+using HMODULE = void*;
+static HMODULE LoadLibraryW(const char* path) {
+    HMODULE m = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+    if (!m) std::fprintf(stderr, "%s\n", dlerror());
+    return m;
+}
+static void* GetProcAddress(HMODULE m, const char* name) { return dlsym(m, name); }
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -20,6 +34,7 @@
 #include "kernel/kernel.h"
 #include "xdk/hle.h"
 
+#ifdef _WIN32
 #include <intrin.h>
 
 // the C runtime functions the game code DLL calls, passed on to the DLLs that have them
@@ -40,6 +55,9 @@
 #pragma comment(linker, "/EXPORT:exp2=ucrtbase.exp2")
 #pragma comment(linker, "/EXPORT:ldexp=ucrtbase.ldexp")
 #pragma comment(linker, "/EXPORT:frexp=ucrtbase.frexp")
+#else
+#define __debugbreak() __builtin_trap()
+#endif
 
 namespace {
 

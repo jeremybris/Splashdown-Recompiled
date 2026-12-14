@@ -1,6 +1,7 @@
 // The Recomp Settings menu: an overlay opened with Y on the game's Options page (the game hooks call OnOptionsEnter
 // and OnOptionsMenuButton), driven by controller 1 or the keyboard, drawn with ImGui over the game's frame. While it is
 // open the game gets no input. Changes apply at once and are saved to the settings file when it closes.
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -8,6 +9,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -247,7 +251,7 @@ void StartShots() {
     std::thread([times] {
         int n = 0;
         for (double t : times) {
-            while (Now() < t) Sleep(20);
+            while (Now() < t) std::this_thread::sleep_for(std::chrono::milliseconds(20));
             gpu::g_window_shot = n++;
         }
     }).detach();
@@ -259,6 +263,21 @@ ImFont* g_font = nullptr;
 
 // the game window is up, before the renderer builds ImGui's font texture
 void Window(void* hwnd) {
+#ifndef _WIN32
+    // a bold sans-serif most systems have, else ImGui's own font scaled up
+    for (const char* file : {"/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+                             "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+                             "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+                             "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf", "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+                             "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+                             "/usr/share/fonts/google-noto/NotoSans-Bold.ttf", "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf"}) {
+        if (access(file, R_OK) != 0) continue;
+        ImGuiIO& io = ImGui::GetIO();
+        io.Fonts->AddFontDefault();  // stays the default for anything else
+        g_font = io.Fonts->AddFontFromFileTTF(file, 40.0f);
+        break;
+    }
+#else
     wchar_t dir[MAX_PATH] = {};
     GetWindowsDirectoryW(dir, MAX_PATH);
     for (const wchar_t* file : {L"\\Fonts\\segoeuib.ttf", L"\\Fonts\\arialbd.ttf"}) {
@@ -271,6 +290,7 @@ void Window(void* hwnd) {
         g_font = io.Fonts->AddFontFromFileTTF(utf8, 40.0f);
         break;
     }
+#endif
     (void)hwnd;
     StartShots();
 }
@@ -331,7 +351,7 @@ void Pad(int port, input::Pad& p) {
                     } else {
                         LOGI("recomp: quit from the settings menu");
                         CloseLocked();
-                        PostMessageW(static_cast<HWND>(app::Window()), WM_CLOSE, 0, 0);
+                        app::Quit();
                     }
                     pressed = 0;
                 }

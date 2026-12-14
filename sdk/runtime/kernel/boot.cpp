@@ -12,7 +12,11 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <unistd.h>
+#endif
 #include "xbe/xbe.h"
 
 namespace dispatch {
@@ -169,6 +173,23 @@ std::wstring HandoverEvent(unsigned long process) {
     return L"Local\\" + std::wstring(app::kGame.name) + L"Handover-" + std::to_wstring(process);
 }
 
+#ifndef _WIN32
+// Linux: the next image's executable takes this process's place, with the same arguments
+void Relaunch(const char* exe) {
+    logx::Flush();
+    xnet::CloseSockets();
+    std::string path = (app::ExeDir() / exe).string();
+    std::vector<std::string> args = app::Arguments();
+    if (std::find(args.begin(), args.end(), "--relaunched") == args.end()) args.push_back("--relaunched");
+    std::vector<char*> argv{path.data()};
+    for (std::string& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    execv(path.c_str(), argv.data());
+    LOGE("relaunch: cannot start %s", path.c_str());
+    logx::Flush();
+    std::_Exit(1);
+}
+#else
 namespace {
 
 constexpr wchar_t kWindowArgument[] = L" --window ";
@@ -225,6 +246,7 @@ void Relaunch(const char* exe) {
     }
     std::_Exit(0);
 }
+#endif
 
 void Shutdown(int code) {
     LOGR("Exit (%d)", code);

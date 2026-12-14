@@ -8,10 +8,14 @@
 //
 // SPLASHDOWN_INPUT="12.0:start 14.5:a 16:down 16.5:a" in the environment presses each named button for 0.2 s (or at:button:seconds) at
 // that many seconds after the first poll (names: up down left right start back a b x y lt rt white black).
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include <SDL3/SDL.h>
+#endif
 
 #include <chrono>
 #include <cstdlib>
@@ -23,9 +27,26 @@
 
 namespace {
 
+#ifdef _WIN32
 HWND g_window = nullptr;
 
 bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+bool Focused() { return g_window && GetForegroundWindow() == g_window; }
+#else
+// the same key names on SDL's scancodes, which the window thread keeps current
+SDL_Window* g_window = nullptr;
+constexpr int VK_UP = SDL_SCANCODE_UP, VK_DOWN = SDL_SCANCODE_DOWN, VK_LEFT = SDL_SCANCODE_LEFT, VK_RIGHT = SDL_SCANCODE_RIGHT;
+constexpr int VK_RETURN = SDL_SCANCODE_RETURN, VK_BACK = SDL_SCANCODE_BACKSPACE, VK_SPACE = SDL_SCANCODE_SPACE;
+constexpr int VK_ESCAPE = SDL_SCANCODE_ESCAPE;
+
+bool Down(int key) {
+    if (key >= 'A' && key <= 'Z') key = SDL_SCANCODE_A + (key - 'A');
+    else if (key >= '1' && key <= '9') key = SDL_SCANCODE_1 + (key - '1');
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    return keys && keys[key];
+}
+bool Focused() { return g_window && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS) != 0; }
+#endif
 
 enum Button { kUp, kDown, kLeft, kRight, kStart, kBack, kA, kB, kX, kY, kLt, kRt, kWhite, kBlack, kPadUp, kPadDown, kStickUp, kStickDown, kCount };
 const char* const kNames[kCount] = {"up", "down", "left", "right", "start", "back", "a",
@@ -95,7 +116,7 @@ const std::vector<Step>& Script() {
 
 namespace keyboard {
 
-void Window(void* hwnd) { g_window = static_cast<HWND>(hwnd); }
+void Window(void* hwnd) { g_window = static_cast<decltype(g_window)>(hwnd); }
 
 void Pad(int port, input::Pad& p) {
     if (port != 0) return;
@@ -110,7 +131,7 @@ void Pad(int port, input::Pad& p) {
             if (t >= s.at && t < s.at + s.hold) Press(p, s.button);
     }
 
-    if (!g_window || GetForegroundWindow() != g_window) return;
+    if (!Focused()) return;
     constexpr struct {
         int vk, button;
     } kKeys[] = {{VK_UP, kUp},       {VK_DOWN, kDown},  {VK_LEFT, kLeft}, {VK_RIGHT, kRight}, {VK_RETURN, kStart},

@@ -11,7 +11,11 @@
 #define VK_NO_PROTOTYPES
 #endif
 #include <vulkan/vulkan.h>
+#ifdef _WIN32
 #include <vulkan/vulkan_win32.h>
+#else
+using PFN_vkCreateWin32SurfaceKHR = void*;  // in the function list below, never loaded: the surface is SDL's
+#endif
 
 namespace gpu {
 

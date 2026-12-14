@@ -305,14 +305,18 @@ void Pump() {
     for (;;) {
         fd_set set;
         FD_ZERO(&set);
+        int waiting = 0;
         {
             std::lock_guard<std::mutex> lock(g_lock);
             for (auto& p : g_pending) {
                 auto it = g_sockets.find(p.sock);
-                if (it != g_sockets.end() && set.fd_count < FD_SETSIZE) FD_SET(it->second.s, &set);
+                if (it != g_sockets.end() && waiting < FD_SETSIZE) {
+                    FD_SET(it->second.s, &set);
+                    waiting++;
+                }
             }
         }
-        if (!set.fd_count) {
+        if (!waiting) {
             Sleep(1);
             continue;
         }
@@ -463,9 +467,11 @@ static uint32_t AddSocket(SOCKET s, bool udp) {
     u_long on = 1;
     ::ioctlsocket(s, FIONBIO, &on);
     if (udp) {
+#ifdef _WIN32
         BOOL off = FALSE;
         DWORD ret = 0;
         WSAIoctl(s, kUdpConnReset, &off, sizeof(off), nullptr, 0, &ret, nullptr, nullptr);
+#endif
     }
     std::lock_guard<std::mutex> lock(g_lock);
     uint32_t id = g_next_socket;

@@ -6,12 +6,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <cwchar>
 #include <vector>
 
 #include "app/app.h"
 #include "core/log.h"
+#ifdef _WIN32
 #include "gpu/ext.h"
+#endif
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -786,10 +789,9 @@ void CaptureShader(CaptureLog& cap, const char* kind, uint64_t key, const std::s
 }  // namespace
 
 void StartCapture(CaptureLog& cap) {
-    SYSTEMTIME tm;
-    GetLocalTime(&tm);
+    std::time_t now = std::time(nullptr);
     char stamp[32];
-    snprintf(stamp, sizeof(stamp), "%02u%02u%02u", tm.wHour, tm.wMinute, tm.wSecond);
+    std::strftime(stamp, sizeof(stamp), "%H%M%S", std::localtime(&now));
     std::error_code ec;
     cap.dir = std::filesystem::weakly_canonical(app::DataDir() / diag::CaptureDir() / stamp, ec);
     std::filesystem::create_directories(cap.dir, ec);
@@ -840,16 +842,25 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
     fclose(f);
 }
 
+#ifdef _WIN32
 app::Renderer Renderer(app::Renderer setting) { return g_extension ? app::Renderer::D3D12 : setting; }
+#else
+app::Renderer Renderer(app::Renderer) { return app::Renderer::Vulkan; }  // Linux has the one
+#endif
 
 std::unique_ptr<Backend> CreateRenderer(app::Renderer setting) {
     switch (Renderer(setting)) {
+#ifdef _WIN32
         case app::Renderer::D3D11: return CreateD3D11Backend();
         case app::Renderer::Vulkan: return CreateVulkanBackend();
         default: return CreateBackend();
+#else
+        default: return CreateVulkanBackend();
+#endif
     }
 }
 
+#ifdef _WIN32
 bool D3D12Supported() {
     Microsoft::WRL::ComPtr<IDXGIFactory6> f6;
     Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
@@ -911,5 +922,6 @@ float SdrWhiteNits(HMONITOR mon) {
     }
     return kDefaultPaperNits;
 }
+#endif
 
 }  // namespace gpu

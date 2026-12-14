@@ -31,3 +31,5 @@ settings.toml
 /play/
 /analysis/
 __pycache__/
+*.tar.gz
+*.so

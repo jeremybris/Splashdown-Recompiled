@@ -86,7 +86,7 @@ inline std::atomic<uint64_t> g_perf_sync_late{0}, g_perf_sync_block{0};  // read
 
 // F3: save the next frame, every draw and target, under diag::CaptureDir
 inline std::atomic<bool> g_capture{false};
-// tests: n >= 0 asks the Direct3D 12 renderer for the next presented picture, overlay included, as shot_<n>.bmp
+// tests: n >= 0 asks the Direct3D 12 or Vulkan renderer for the next presented picture, overlay included, as shot_<n>.bmp
 inline std::atomic<int> g_window_shot{-1};
 
 }  // namespace gpu

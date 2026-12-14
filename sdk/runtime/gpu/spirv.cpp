@@ -18,6 +18,12 @@
 
 #include "gpu/spirv.h"
 
+#ifndef _WIN32
+#include <dlfcn.h>
+
+#include "app/app.h"
+#endif
+
 using Microsoft::WRL::ComPtr;
 
 namespace gpu {
@@ -26,8 +32,15 @@ namespace {
 
 DxcCreateInstanceProc Dxc() {
     static DxcCreateInstanceProc create = [] {
+#ifdef _WIN32
         HMODULE m = LoadLibraryW(L"dxcompiler.dll");
         auto proc = m ? reinterpret_cast<void*>(GetProcAddress(m, "DxcCreateInstance")) : nullptr;
+#else
+        // beside the executable, as the release ships it, else the system's
+        void* m = dlopen((app::ExeDir() / "libdxcompiler.so").c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!m) m = dlopen("libdxcompiler.so", RTLD_NOW | RTLD_LOCAL);
+        void* proc = m ? dlsym(m, "DxcCreateInstance") : nullptr;
+#endif
         return reinterpret_cast<DxcCreateInstanceProc>(proc);
     }();
     return create;

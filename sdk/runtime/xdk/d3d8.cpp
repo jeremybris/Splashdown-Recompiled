@@ -6,7 +6,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -345,7 +347,11 @@ void SetFrameBuffers(const char* caller, uint32_t pp) {
                      L"date.",
                      app::RendererName(renderer));
             // no owner window: this runs on the title's thread and the window may already be fullscreen over the box
+#ifdef _WIN32
             MessageBoxW(nullptr, text, app::kGame.short_title, MB_ICONERROR | MB_TOPMOST);
+#else
+            app::Tell(text);
+#endif
             kernel::Shutdown(1);
         }
     }

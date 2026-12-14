@@ -52,9 +52,15 @@ void UpdatePads() {
     uint64_t now = SDL_GetTicks();
     if (!g_sdl || now == last) return;
     last = now;
-    SDL_PumpEvents();
     SDL_Event e;
-    while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) == 1) {
+#ifdef _WIN32
+    SDL_PumpEvents();
+    constexpr uint32_t kFirst = SDL_EVENT_FIRST, kLast = SDL_EVENT_LAST;
+#else
+    // the window thread pumps and keeps the window's events (app/linux.cpp); the controllers' are taken here
+    constexpr uint32_t kFirst = SDL_EVENT_JOYSTICK_AXIS_MOTION, kLast = SDL_EVENT_FINGER_DOWN - 1;
+#endif
+    while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, kFirst, kLast) == 1) {
         if (e.type == SDL_EVENT_GAMEPAD_ADDED) AddPad(e.gdevice.which);
         else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) RemovePad(e.gdevice.which);
     }

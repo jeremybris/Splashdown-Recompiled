@@ -1,8 +1,8 @@
-# Splashdown (Xbox, USA) — static recompilation for Windows
+# Splashdown (Xbox, USA) — static recompilation for Windows and Linux
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-A native Windows build of Splashdown (title ID 4947001B, XDK 4531) made with
+A native Windows and Linux build of Splashdown (title ID 4947001B, XDK 4531) made with
 [XboxXBERecomp](https://github.com/TGP482/XboxXBERecomp): the game's x86 code is translated to C++ and linked
 against a runtime that replaces the Xbox kernel, Direct3D 8, DirectSound and input.
 
@@ -18,12 +18,12 @@ Verified by scripted runs (see `docs/progress/`):
 - Throttle and steering respond; music and sound effects load and the audio device opens
 
 Not yet checked: how the audio actually sounds, other courses and modes, finishing a race, save games,
-long sessions.
+a real controller, long sessions.
 
 ## Run
 
-Build it first (see Build), then start `Splashdown.exe` in the build directory. It reads the game from the
-`assets` folder beside it; `settings.toml` beside it holds the window size and renderer.
+`play\Splashdown.exe` (it reads the game from `play\assets`, a link to `assets/`). `play\settings.toml` holds the
+window size and renderer.
 
 The Atari and Rainbow Studios logo videos, the legal screen, the intro movie and the "Featuring Music By" screen
 are skipped, along with a 5 second minimum wait the game enforces while it loads the menus, so the game goes
@@ -56,6 +56,30 @@ Keyboard (controller 1, when the game window has focus):
 | 1 / 2 | White / black |
 | I J K L | Right stick |
 
+## Linux
+
+`Splashdown-<version>-Linux-x64.tar.gz` is a native build (x86-64, glibc 2.34 or later): the window, input and sound
+go through SDL 3 (X11 or Wayland, PipeWire, PulseAudio or ALSA) and the game is drawn with Vulkan 1.3. Extract it,
+put your disc image or the extracted game in its `assets` folder (or pass `--game <path>`), and run `./Splashdown`.
+
+The first start builds the game's code from your copy, as on Windows. On Linux that uses the system's compiler, so
+`clang` and a linker (`lld` or binutils' `ld`) must be installed; no other development packages are needed. The
+result is `Splashdown.so` beside the executable.
+
+What differs from Windows:
+
+- the renderer is always Vulkan, and the picture goes out as SDR
+- replacement textures and texture dumps are not available
+- there is no boot splash, and crashes are written to the log instead of a dump file
+- controllers are read through SDL alone
+
+It was built and tested on Ubuntu 26.04 under WSL2 with Mesa's software Vulkan driver (llvmpipe): the first-start
+build, menus, a race, the Recomp Settings menu, windowed and borderless modes and Quit Game. Not tested: real GPU
+drivers, a native desktop session, controllers, rumble, surround sound, the Steam Deck, and distributions with an
+older glibc than the build machine's.
+
+`./build.sh` builds it from source (its header lists the packages) and `./release.sh v1.1.0` packs the tarball.
+
 ## RecompLauncher
 
 `recomplauncher.json` (at the top of each release zip) lets [RecompLauncher](https://recomplauncher.com) set the
@@ -69,13 +93,12 @@ the game, and the settings above show on the game's page. For that the executabl
 - `RECOMPLAUNCHER_DATA` in the environment: the folder for everything the game writes (`settings.toml`, `hdd`
   with the saves, `logs`, `CrashDumps`, `textures`) instead of the folder of the executable
 
-Without them nothing changes. `release.bat v1.0.0` makes `Splashdown-v1.0.0-Windows-x64.zip`.
+Without them nothing changes. `release.bat v1.0.0` makes `Splashdown-v1.0.0-Windows-x64.zip`, and `release.sh v1.0.0`
+on Linux makes `Splashdown-v1.0.0-Linux-x64.tar.gz`.
 
 ## Build
 
-Needs Visual Studio 2022 Build Tools (C++), CMake, Ninja and LLVM clang, and your own copy of the game:
-extract your disc image into `assets/` (`python tools/xiso_extract.py -o assets <image.iso>`), so that
-`assets/default.xbe` exists.
+Needs Visual Studio 2022 Build Tools (C++), CMake, Ninja and LLVM clang.
 
 The build directory must have a short path: CMake's fetched dependencies exceed Windows' 260 character limit
 otherwise.
@@ -96,13 +119,16 @@ After changing `config/game.toml`, the recompiler runs again as part of the buil
   function entry points
 - `sdk/` — XboxXBERecomp at commit 4a07436b, with the changes listed below
 - `sdk/xdk/4531/layout.toml` — Direct3D device and DirectSound structure offsets for XDK 4531 (new)
-- `src/game/hooks.cpp` — game hooks (`[[hook]]` entries in `config/game.toml`): the startup skips, the widescreen
-  projection and 2D layout, the Recomp Settings entry on the Options page
+- `src/game/hooks.cpp` — the startup skips (`[[hook]]` entries in `config/game.toml` for the videos, legal screen and music screen)
+- `sdk/runtime/app/linux.cpp`, `app/game_code_posix.cpp`, `audio/sdl_audio.cpp`, `compat/linux/` — the Linux host:
+  SDL window and event loop, the first-start code build, sound output, and stand-ins for the Windows headers the
+  shared renderer code includes (new)
 - `src/common/recomp_menu.cpp` — the Recomp Settings menu (an overlay drawn with ImGui)
 - `recomplauncher.json` — what RecompLauncher needs to set the game up and show its settings
 - `src/common/keyboard.cpp` — keyboard as controller 1, and scripted input for tests
-- `generated/` — recompiler output, made by the build (not in the repository)
-- `tools/` — disc extraction, XBE inspection, disassembly, symbol merge
+- `generated/` — recompiler output
+- `tools/` — disc extraction, XBE inspection, disassembly, symbol merge, build and frame capture scripts
+- `analysis/` — XBE header dump, XbSymbolDatabase results, library disassembly
 
 ## Changes to the SDK
 

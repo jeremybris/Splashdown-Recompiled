@@ -20,7 +20,9 @@
 
 #include <imgui.h>
 #include <backends/imgui_impl_vulkan.h>
+#ifdef _WIN32
 #include <backends/imgui_impl_win32.h>
+#endif
 
 #include "app/app.h"
 #include "core/diag.h"
@@ -62,7 +64,7 @@ constexpr VkImageUsageFlags kTextureUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAG
 constexpr VkImageUsageFlags kColorUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 constexpr VkImageUsageFlags kDepthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                          VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 constexpr VkColorComponentFlags kAllChannels =
     VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
 
@@ -183,7 +185,7 @@ uint32_t FormatBytes(DXGI_FORMAT f) {
 VkRect2D Rect(const RECT& r) {
     uint32_t w = uint32_t(std::max<LONG>(r.right - r.left, 0));
     uint32_t h = uint32_t(std::max<LONG>(r.bottom - r.top, 0));
-    return {{r.left, r.top}, {w, h}};
+    return {{int32_t(r.left), int32_t(r.top)}, {w, h}};
 }
 
 bool HasExtension(const std::vector<VkExtensionProperties>& list, const char* name) {
@@ -679,6 +681,7 @@ private:
     void DrawHdr10Frame(Target* t, Image& bb);
     void BlitFrame(Target& t);
     void RenderUi();
+    void SaveShot(Image& image);
     void PresentImage(uint32_t index);
     void ResetFrame();
     void ReleaseOldTextures();
@@ -739,7 +742,9 @@ private:
     bool colorspace_ext_ = false;  // the instance can ask swap chains for HDR10
     // Windows HDR on the window's display: the swap chain is HDR10, SDR encoded as Windows shows it, rather than left
     // to the driver, whose SDR shows darker than Direct3D's
+#ifdef _WIN32
     ComPtr<IDXGIFactory4> factory_;
+#endif
     HMONITOR hdr_mon_ = nullptr;
     bool hdr_display_ = false;
     bool hdr_want_ = false;  // the swap chain was made for a display with Windows HDR on
@@ -801,6 +806,17 @@ private:
         uint32_t next = 0;
     };
     std::unordered_map<uint32_t, Late> late_;
+    // a depth surface a title reads as data, as Splashdown does binding one as a vertex stream of its water grid
+    struct LateDepth {
+        Buffer rb[kFrames];
+        uint64_t value[kFrames] = {};
+        float w_scale[kFrames] = {};
+        uint64_t delivered = 0;
+        uint32_t gw = 0, gh = 0, w = 0, h = 0, next = 0;
+    };
+    std::unordered_map<uint32_t, LateDepth> late_depth_;
+    bool DeliverLateDepth(uint32_t data);
+    void RecordLateDepth(uint32_t data);
     std::mutex late_lock_;                    // DeliverLate runs on the title's thread
     std::atomic<uint64_t> presents_seen_{0};  // presents_ for DeliverLate
 
@@ -849,10 +865,14 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     memory_.Init(physical_, device_);
     if (!CreateLayouts() || !CreateFrames()) return false;
     // a minimized window gets its swap chain once it is back
+#ifdef _WIN32
     RECT rc;
     GetClientRect(hwnd, &rc);
     uint32_t w = uint32_t(std::max<LONG>(rc.right - rc.left, 1));
     uint32_t h = uint32_t(std::max<LONG>(rc.bottom - rc.top, 1));
+#else
+    uint32_t w = std::max(app::WindowPixels().width, 1u), h = std::max(app::WindowPixels().height, 1u);
+#endif
     DetectHdr();
     if (!CreateSwapChain(w, h, app::Get().vsync, hdr_display_) && !minimized_) return false;
     Begin();
@@ -888,6 +908,9 @@ VulkanBackend::~VulkanBackend() {
         for (auto& [data, l] : late_) {
             for (Buffer& b : l.rb) DestroyBuffer(b);
             DestroyImage(l.down);
+        }
+        for (auto& [data, l] : late_depth_) {
+            for (Buffer& b : l.rb) DestroyBuffer(b);
         }
         for (Frame& f : frames_) {
             DestroyGarbage(f.garbage);
@@ -926,7 +949,11 @@ bool VulkanBackend::CreateInstance() {
     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     ai.pApplicationName = app::kGame.log;
     ai.apiVersion = VK_API_VERSION_1_3;
+#ifdef _WIN32
     std::vector<const char*> extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+#else
+    std::vector<const char*> extensions = app::VulkanInstanceExtensions();
+#endif
     uint32_t n = 0;
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> available(n);
@@ -947,10 +974,16 @@ bool VulkanBackend::CreateInstance() {
 }
 
 bool VulkanBackend::CreateSurface(HWND hwnd) {
+#ifdef _WIN32
     VkWin32SurfaceCreateInfoKHR si{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
     si.hinstance = GetModuleHandleW(nullptr);
     si.hwnd = hwnd;
-    if (vkCreateWin32SurfaceKHR(instance_, &si, nullptr, &surface_) != VK_SUCCESS) {
+    bool made = vkCreateWin32SurfaceKHR(instance_, &si, nullptr, &surface_) == VK_SUCCESS;
+#else
+    (void)hwnd;
+    bool made = app::CreateVulkanSurface(instance_, &surface_);
+#endif
+    if (!made) {
         surface_ = VK_NULL_HANDLE;
         LOGE("vulkan: no surface for the window");
         return false;
@@ -2306,6 +2339,8 @@ bool VulkanBackend::UploadConstants(const State& s, const DrawShaders& sh, const
     FillFogConstants(s, sh.prog, c);
     FillCombinerConstants(s, c);
     FillDepthConstants(s, sh, k, c);
+    // kept through later z buffered draws: Splashdown ends its w buffered passes with a one row z buffered strip
+    if (bound_ds_ && c.zparams[0] != 0) bound_ds_->w_scale = c.zparams[0];
     bool reads_target = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
     float rt_shift = reads_target ? RenderTargetShift(s, sh, TargetScale()) : 0.0f;
     FillTextureConstants(s, stages, rt_shift, c);
@@ -2812,6 +2847,9 @@ void VulkanBackend::FinishCapture(const Surface& front) {
 
 // a factory made before Windows HDR was switched no longer tells
 void VulkanBackend::DetectHdr() {
+#ifndef _WIN32
+    hdr_display_ = false;  // Linux: the desktop's own tone mapping, the frame goes out as SDR
+#else
     HMONITOR mon = MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTONEAREST);
     if (factory_ && mon == hdr_mon_ && factory_->IsCurrent()) return;
     hdr_mon_ = mon;
@@ -2824,13 +2862,18 @@ void VulkanBackend::DetectHdr() {
     hdr_display_ = found && desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
     paper_nits_ = SdrWhiteNits(mon);
     LOGR("Display HDR: %s, SDR white %.0f nits", hdr_display_ ? "on" : "off", paper_nits_);
+#endif
 }
 
 void VulkanBackend::ResizeSwap() {
+#ifdef _WIN32
     RECT rc;
     GetClientRect(static_cast<HWND>(app::Window()), &rc);
     uint32_t w = uint32_t(std::max<LONG>(rc.right - rc.left, 0));
     uint32_t h = uint32_t(std::max<LONG>(rc.bottom - rc.top, 0));
+#else
+    uint32_t w = app::WindowPixels().width, h = app::WindowPixels().height;
+#endif
     bool vsync = app::Get().vsync;
     minimized_ = !w || !h;
     if (minimized_) return;
@@ -2883,6 +2926,8 @@ bool VulkanBackend::CreateSwapChain(uint32_t w, uint32_t h, bool vsync, bool hdr
     ci.imageExtent = extent;
     ci.imageArrayLayers = 1;
     ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    // read back for a test's picture of the window (g_window_shot)
+    ci.imageUsage |= caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ci.preTransform = caps.currentTransform;
     ci.compositeAlpha = composite;
@@ -2977,6 +3022,23 @@ bool VulkanBackend::Acquire(VkSemaphore acquired, uint32_t& index) {
     return r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
 }
 
+// a test asked for the window's picture (gpu::g_window_shot): shot_<n>.bmp in the data folder
+void VulkanBackend::SaveShot(Image& image) {
+    int shot = g_window_shot.exchange(-1);
+    std::vector<uint8_t> px;
+    if (shot < 0 || !ReadBack(image, bb_w_, bb_h_, px)) return;
+    char name[32];
+    snprintf(name, sizeof(name), "shot_%d.bmp", shot);
+    FILE* f = _wfopen((app::DataDir() / name).c_str(), L"wb");
+    if (!f) return;
+    uint32_t size = bb_w_ * bb_h_ * 4, head[13] = {size + 54, 0, 54, 40, bb_w_, uint32_t(-int32_t(bb_h_)),
+                                                   1 | (32 << 16), 0, size, 2835, 2835, 0, 0};
+    fwrite("BM", 1, 2, f);
+    fwrite(head, 4, 13, f);
+    fwrite(px.data(), 1, size, f);
+    fclose(f);
+}
+
 void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
     if (t) Transition(t->img, kReadOnly);
     Image& bb = swap_images_[index];
@@ -2986,6 +3048,7 @@ void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
         // without its targets an HDR10 swap chain image stays black
         if (EnsureOutTargets()) {
             DrawHdr10Frame(t, bb);
+            SaveShot(out_[0]);  // the frame before the HDR pass, without the overlay
         } else {
             ClearImage(bb);
         }
@@ -2999,6 +3062,7 @@ void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
     vkCmdClearAttachments(Cmd(), 1, &black, 1, &all);
     if (t) BlitFrame(*t);
     RenderUi();
+    SaveShot(bb);
     Transition(bb, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
 }
 
@@ -3046,7 +3110,11 @@ void VulkanBackend::BlitFrame(Target& t) {
 void VulkanBackend::RenderUi() {
     std::lock_guard lock(app::UiLock());
     ImGui_ImplVulkan_NewFrame();
+#ifdef _WIN32
     ImGui_ImplWin32_NewFrame();
+#else
+    app::UiNewFrame();
+#endif
     ImGui::NewFrame();
     if (app::kGame.ui) app::kGame.ui(fps_);
     ImGui::Render();
@@ -3227,7 +3295,7 @@ void VulkanBackend::SyncLate(uint32_t data) {
 bool VulkanBackend::DeliverLate(uint32_t data) {
     std::lock_guard lock(late_lock_);
     auto it = late_.find(data);
-    if (it == late_.end()) return false;
+    if (it == late_.end()) return DeliverLateDepth(data);
     Late& l = it->second;
     uint64_t done = Completed();
     uint64_t now = presents_seen_.load();
@@ -3270,9 +3338,86 @@ void VulkanBackend::RecordLateCopy(Late& l, uint32_t slot, Image& src) {
     l.next = (slot + 1) % kFrames;
 }
 
+// late_lock_ held. The newest finished copy of a depth surface goes to guest memory as D24S8 with stencil 0: the host
+// keeps reversed float depth, 1 - z for a z buffer and w_scale * (far / w - 1) for a w buffer, which the console keeps
+// as w / far.
+bool VulkanBackend::DeliverLateDepth(uint32_t data) {
+    auto it = late_depth_.find(data);
+    if (it == late_depth_.end()) return false;
+    LateDepth& l = it->second;
+    uint64_t done = Completed();
+    int best = -1;
+    for (int i = 0; i < kFrames; i++) {
+        if (l.value[i] && l.value[i] <= done && (best < 0 || l.value[i] > l.value[best])) best = i;
+    }
+    if (best < 0) return false;
+    if (l.value[best] <= l.delivered) return true;
+    const uint8_t* p = l.rb[best].mem.map;
+    uint32_t pitch = GuestPitch(l.gw);
+    uint8_t* guest = static_cast<uint8_t*>(kernel::HostPtr(data));
+    double ws = l.w_scale[best];
+    for (uint32_t y = 0; y < l.gh; y++) {
+        const uint8_t* row = p + size_t(std::min(l.h - 1, (y * 2 + 1) * l.h / (l.gh * 2))) * l.w * 4;
+        uint8_t* out = guest + size_t(y) * pitch;
+        for (uint32_t x = 0; x < l.gw; x++) {
+            float d;
+            std::memcpy(&d, row + size_t(std::min(l.w - 1, (x * 2 + 1) * l.w / (l.gw * 2))) * 4, 4);
+            double z = ws != 0 ? ws / (double(d) + ws) : 1.0 - double(d);
+            uint32_t v = uint32_t(std::clamp(z, 0.0, 1.0) * 16777215.0 + 0.5) << 8;
+            std::memcpy(out + x * 4, &v, 4);
+        }
+    }
+    l.delivered = l.value[best];
+    return true;
+}
+
+// in order with the draws: a copy of the depth surface's depth plane for a later DeliverLateDepth
+void VulkanBackend::RecordLateDepth(uint32_t data) {
+    for (auto& entry : targets_) {
+        Target& t = entry.second;
+        if (!t.depth || t.data != data || !t.gw || !t.gh || !t.img.image) continue;
+        std::lock_guard lock(late_lock_);
+        LateDepth& l = late_depth_[data];
+        if (l.w != t.w || l.h != t.h || l.gw != t.gw || l.gh != t.gh) {
+            for (Buffer& b : l.rb) Retire(b);
+            l = LateDepth{};
+            l.w = t.w;
+            l.h = t.h;
+            l.gw = t.gw;
+            l.gh = t.gh;
+        }
+        uint32_t slot = l.next;
+        if (l.value[slot] > Completed()) return;  // the GPU is a whole ring behind
+        Buffer& rb = l.rb[slot];
+        if (!rb.buffer && !CreateBuffer(uint64_t(l.w) * l.h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, kHostRead, rb)) return;
+        Transition(t.img, kCopySource);
+        EndRendering();
+        // the depth plane of a D32 S8 image copies out as packed 32 bit floats
+        VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1}, {0, 0, 0}, {l.w, l.h, 1}};
+        vkCmdCopyImageToBuffer(Cmd(), t.img.image, kCopySource, rb.buffer, 1, &c);
+        VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+        mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.memoryBarrierCount = 1;
+        di.pMemoryBarriers = &mb;
+        vkCmdPipelineBarrier2(Cmd(), &di);
+        l.value[slot] = value_ + 1;  // the next Submit signals it
+        l.w_scale[slot] = t.w_scale;
+        l.next = (slot + 1) % kFrames;
+        return;
+    }
+}
+
 void VulkanBackend::RecordLate(uint32_t data) {
     auto it = targets_.find(TargetMapKey(data, false));
-    if (it == targets_.end() || TargetStale(data)) return;
+    if (it == targets_.end()) {
+        RecordLateDepth(data);
+        return;
+    }
+    if (TargetStale(data)) return;
     Target& t = it->second;
     PerfScope perf_sync{g_perf.sync};
     g_perf.lates++;
