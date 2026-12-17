@@ -47,10 +47,10 @@ double Now() {
     return std::chrono::duration<double>(Clock::now() - start).count();
 }
 
-enum Row { kDisplay, kResolution, kWidescreen, kRenderScale, kVsync, kFpsCap, kAniso, kSkipIntros, kQuit, kDefault, kRows };
+enum Row { kDisplay, kResolution, kWidescreen, kRenderScale, kVsync, kFpsCap, kAniso, kSkipIntros, kLanguage, kQuit, kDefault, kRows };
 const char* const kRowNames[kRows] = {"Display Mode", "Resolution", "Widescreen", "Render Scale",
                                       "VSync",        "FPS Cap",    "Texture Filtering", "Skip Intros",
-                                      "Quit Game", "Default"};
+                                      "Language",     "Quit Game",  "Default"};
 const char* const kRowHelp[kRows] = {
     "Windowed, borderless (fills the screen at the desktop's mode) or fullscreen.",
     "The size of the window, or of the picture in borderless and fullscreen.",
@@ -60,6 +60,7 @@ const char* const kRowHelp[kRows] = {
     "The most frames shown each second. The game plays at the same speed at any setting. VSync also limits it.",
     "Anisotropic filtering sharpens textures seen at a slant.",
     "Skips the logo videos, the legal and music screens and the intro movie at startup.",
+    "The console language the game follows. A opens the list. A change shows the next time the game starts.",
     "Closes the game. Progress the game has not saved yet is lost.",
     "Puts every setting in this menu back to what it is when the game is first installed.",
 };
@@ -73,7 +74,26 @@ const app::Mode kModes[] = {{640, 480},   {800, 600},   {1024, 768},  {1280, 720
                             {1440, 1080}, {1600, 900},  {1600, 1200}, {1920, 1080}, {1920, 1200}, {2560, 1440},
                             {2560, 1600}, {3440, 1440}, {3840, 2160}};
 
+// the languages on this game's disc; the others are told to the game as English
+bool GameHas(const app::Language& l) {
+    for (const char* code : {"en", "es", "fr"})
+        if (!std::strcmp(l.code, code)) return true;
+    return false;
+}
+constexpr int kLanguageCount = int(std::size(app::kLanguages));
+int LanguageIndex() {
+    for (int i = 0; i < kLanguageCount; i++)
+        if (app::Get().language == app::kLanguages[i].code) return i;
+    return 0;
+}
+std::string LanguageLabel(int i) {
+    const app::Language& l = app::kLanguages[i];
+    return GameHas(l) ? std::string(l.name) : std::string(l.name) + " (not in this game)";
+}
+
 std::mutex g_lock;  // everything below
+bool g_list = false;  // the Language row's list is open
+int g_list_sel = 0;
 bool g_open = false;
 bool g_wait_release = false;  // the game gets no input until every button is up
 int g_sel = 0;
@@ -164,6 +184,9 @@ void Change(int row, int dir) {
         }
         case kAniso: s.aniso = Step(kAnisos, s.aniso, dir); break;
         case kSkipIntros: g_skip_intros = !g_skip_intros; break;
+        case kLanguage:
+            s.language = app::kLanguages[(LanguageIndex() + dir + kLanguageCount) % kLanguageCount].code;
+            break;
     }
 }
 
@@ -200,6 +223,7 @@ std::string Value(int row) {
             std::snprintf(b, sizeof b, "%ux anisotropic", s.aniso);
             return b;
         case kSkipIntros: return g_skip_intros ? "On" : "Off";
+        case kLanguage: return LanguageLabel(LanguageIndex());
         case kQuit: return g_armed && g_sel == kQuit ? "Press A again to quit" : "";
         case kDefault: return g_armed && g_sel == kDefault ? "Press A again to reset" : "";
     }
@@ -219,6 +243,7 @@ void ResetLocked() {
     s.fps_cap = fresh.fps_cap;
     s.aniso = fresh.aniso;
     g_skip_intros = true;
+    s.language = app::SystemLanguage();
     g_apply_at = Now() + 0.3;
     LOGI("recomp: settings reset to their defaults");
 }
@@ -307,6 +332,7 @@ void OnOptionsMenuButton() {
     if (g_open) return;
     BuildModes();
     g_open = true;
+    g_list = false;
     g_sel = 0;
     g_armed = false;
     g_prev = ~0u;  // what is held now is no press
@@ -338,6 +364,18 @@ void Pad(int port, input::Pad& p) {
                 g_repeat_at = now + 0.12;
             }
             g_prev = held;
+            if (g_list) {
+                // the list takes the presses: up and down move, A takes the language, B leaves it as it was
+                if (pressed & kUp) g_list_sel = (g_list_sel + kLanguageCount - 1) % kLanguageCount;
+                if (pressed & kDown) g_list_sel = (g_list_sel + 1) % kLanguageCount;
+                if (pressed & kAccept) app::Get().language = app::kLanguages[g_list_sel].code;
+                if (pressed & (kAccept | kCancel | kMenu)) g_list = false;
+                pressed = 0;
+            } else if (g_sel == kLanguage && (pressed & kAccept)) {
+                g_list = true;
+                g_list_sel = LanguageIndex();
+                pressed = 0;
+            }
             if (pressed & kUp) g_sel = (g_sel + kRows - 1) % kRows;
             if (pressed & kDown) g_sel = (g_sel + 1) % kRows;
             if (g_sel < kQuit || (pressed & ~kAccept)) g_armed &= !pressed;
@@ -372,12 +410,14 @@ void Pad(int port, input::Pad& p) {
 
 // each frame inside the ImGui frame
 void Ui(double) {
-    bool open;
-    int sel;
+    bool open, list;
+    int sel, list_sel;
     {
         std::lock_guard lock(g_lock);
         open = g_open;
         sel = g_sel;
+        list = g_list;
+        list_sel = g_list_sel;
     }
     bool on_options = OnOptionsPage();
     if (!open && !on_options) return;
@@ -420,9 +460,10 @@ void Ui(double) {
     dl->AddRect({px, py}, {px + pw, py + ph}, IM_COL32(90, 170, 255, 255), 14 * u, 0, 2.5f * u);
     text(px + 22 * u, py + 12 * u, 30 * u, kWhite, "Recomp Settings");
 
-    float row_h = 26 * u, ry = py + 62 * u, size = 19 * u;
+    float row_h = 24 * u, ry = py + 58 * u, size = 18 * u, language_y = 0;
     for (int i = 0; i < kRows; i++, ry += row_h) {
         bool cur = i == sel;
+        if (i == kLanguage) language_y = ry;
         ImVec2 a{px + 16 * u, ry}, b{px + pw - 16 * u, ry + row_h - 5 * u};
         dl->AddRectFilled(a, b, cur ? kYellow : kBlue, 7 * u);
         ImU32 col = cur ? IM_COL32(20, 20, 20, 255) : kWhite;
@@ -435,6 +476,22 @@ void Ui(double) {
     }
     text(px + 22 * u, ry + 8 * u, 15 * u, IM_COL32(200, 225, 255, 255), kRowHelp[sel], pw - 44 * u);
     text(px + 22 * u, py + ph - 30 * u, 15 * u, kWhite, "Up/Down: select     Left/Right: change     A: choose     B: back");
+
+    if (list) {
+        // the list drops from the Language row's value, kept inside the panel
+        float lw = 250 * u, lh = kLanguageCount * 21 * u + 10 * u, lx = px + pw - 16 * u - lw;
+        float ly = std::min(language_y + row_h - 5 * u, py + ph - 8 * u - lh);
+        dl->AddRectFilled({lx, ly}, {lx + lw, ly + lh}, IM_COL32(4, 16, 64, 250), 7 * u);
+        dl->AddRect({lx, ly}, {lx + lw, ly + lh}, IM_COL32(90, 170, 255, 255), 7 * u, 0, 2 * u);
+        float iy = ly + 5 * u, isize = 16 * u;
+        for (int i = 0; i < kLanguageCount; i++, iy += 21 * u) {
+            bool cur = i == list_sel;
+            if (cur) dl->AddRectFilled({lx + 5 * u, iy}, {lx + lw - 5 * u, iy + 20 * u}, kYellow, 5 * u);
+            ImU32 col = cur ? IM_COL32(20, 20, 20, 255)
+                            : GameHas(app::kLanguages[i]) ? kWhite : IM_COL32(150, 170, 210, 255);
+            dl->AddText(font, isize, {lx + 13 * u, iy + 1.5f * u}, col, LanguageLabel(i).c_str());
+        }
+    }
 }
 
 }  // namespace recomp

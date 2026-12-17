@@ -12,8 +12,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 #include "app/app.h"
+#include "kernel/kernel.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -88,6 +91,57 @@ void WidescreenProjection(X86Context& ctx, uint8_t* base) {
     std::memcpy(&m5, base + ctx.esi + 0x70 + 5 * 4, 4);
     m0 = m5 * (9.0f / 16.0f);
     std::memcpy(base + ctx.esi + 0x70, &m0, 4);
+}
+
+// The game's text loader (0006DD70, its argument the language: 0 English, 1 French, 2 German, 3 Italian, 4 Spanish,
+// 5 British, each a folder of AppStart\Loc) is called once at startup with English: this disc never asks the console
+// for its language. That first call takes the language setting instead; a language the disc has no text for stays
+// English.
+void GameLanguage(X86Context& ctx, uint8_t*) {
+    static bool done = false;
+    if (std::exchange(done, true) || ctx.edi != 0) return;
+    switch (app::XboxLanguage()) {
+        case 4: ctx.edi = 1; break;  // French
+        case 5: ctx.edi = 4; break;  // Spanish
+        default: break;
+    }
+}
+
+// The loader then opens the language's font, AppStart\Loc\<folder>\f_IG_<XXX>.res (the name is in the buffer at
+// esp+80 here), and crashes drawing text without it. This disc has the font for English only, so a language without
+// its own uses that one.
+void GameLanguageFont(X86Context& ctx, uint8_t* base) {
+    char* path = reinterpret_cast<char*>(base + ctx.esp + 0x80);
+    std::vector<uint8_t> data;
+    if (kernel::ReadGameFile(path, data)) return;
+    if (char* loc = std::strstr(path, "Loc\\")) std::strcpy(loc, "Loc\\English\\f_IG_ENG.res");
+}
+
+// A text object lays out its string (00130D60: ecx the object, +0 the string in Windows-1252, +40 its font, +50 the
+// length; the font's 256 glyph pointers start at +8, and a character without one draws as a box). This disc's menu
+// fonts have no accented letters, so in a font without the glyph an accented letter becomes its plain letter, and
+// the Spanish opening marks the closing ones.
+void TextWithoutAccents(X86Context& ctx, uint8_t* base) {
+    //                           0xC0: À Á Â Ã Ä Å Æ Ç È É Ê Ë Ì Í Î Ï Ð Ñ Ò Ó Ô Õ Ö × Ø Ù Ú Û Ü Ý Þ ß, then lower case
+    static const char kPlain[] = "AAAAAA\0CEEEEIIII\0NOOOOO\0OUUUUY\0\0aaaaaa\0ceeeeiiii\0nooooo\0ouuuuy\0y";
+    uint32_t text, font;
+    std::memcpy(&text, base + ctx.ecx, 4);
+    std::memcpy(&font, base + ctx.ecx + 0x40, 4);
+    uint32_t length = base[ctx.ecx + 0x50];
+    if (!text || !font) return;
+    auto glyph = [&](uint8_t c) {
+        uint32_t g;
+        std::memcpy(&g, base + font + 8 + c * 4, 4);
+        return g != 0;
+    };
+    for (uint32_t i = 0; i < length; i++) {
+        uint8_t& c = base[text + i];
+        if (c < 0xA1 || glyph(c)) continue;
+        uint8_t plain = c >= 0xC0 ? uint8_t(kPlain[c - 0xC0]) : c == 0xA1 ? '!' : c == 0xBF ? '?' : 0;
+        // a font of capitals only has the capital
+        if (plain && !glyph(plain)) plain = uint8_t(std::toupper(plain));
+        if (plain && glyph(plain)) c = plain;
+    }
 }
 
 // JetskiUIPageOptions is entered (000B2680, ecx the page, its UI manager at +124): the Recomp Settings hint shows

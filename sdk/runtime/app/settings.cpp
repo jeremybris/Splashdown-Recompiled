@@ -10,6 +10,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -53,6 +54,42 @@ Renderer DefaultRenderer() {
 #endif
 }
 
+const char* SystemLanguage() {
+    std::string code;
+#ifdef _WIN32
+    // the language Windows shows its own menus in
+    switch (GetUserDefaultUILanguage() & 0x3FF) {
+        case LANG_CHINESE: code = "zh"; break;
+        case LANG_HINDI: code = "hi"; break;
+        case LANG_SPANISH: code = "es"; break;
+        case LANG_FRENCH: code = "fr"; break;
+        case LANG_ARABIC: code = "ar"; break;
+        case LANG_BENGALI: code = "bn"; break;
+        case LANG_PORTUGUESE: code = "pt"; break;
+        case LANG_RUSSIAN: code = "ru"; break;
+        case LANG_URDU: code = "ur"; break;
+        default: break;
+    }
+#else
+    // fr_FR.UTF-8, or a list as fr:en in LANGUAGE
+    for (const char* name : {"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"}) {
+        const char* v = std::getenv(name);
+        if (!v || !v[0] || !v[1]) continue;
+        code.assign(v, 2);
+        break;
+    }
+#endif
+    for (const Language& l : kLanguages)
+        if (code == l.code) return l.code;
+    return kLanguages[0].code;
+}
+
+uint32_t XboxLanguage() {
+    for (const Language& l : kLanguages)
+        if (Get().language == l.code && l.xbox) return l.xbox;
+    return 1;  // English
+}
+
 Settings& Get() {
     static Settings s;
     return s;
@@ -61,9 +98,21 @@ Settings& Get() {
 void Load() {
     Settings& s = Get();
     toml::table t;
+    bool have = true;
     try {
         t = toml::parse_file(File().string());
     } catch (...) {
+        have = false;
+    }
+    // the first start, and the first after an update that brought the setting, take the computer's language and keep
+    // it in the file, so that the choice from then on is the player's
+    std::string language = t["language"].value_or(std::string());
+    for (const Language& l : kLanguages)
+        if (language == l.code) s.language = l.code;
+    bool first = s.language.empty();
+    if (first) s.language = SystemLanguage();
+    if (!have) {
+        Save();
         return;
     }
     std::string mode = t["display_mode"].value_or(std::string(kModes[uint32_t(s.display_mode)]));
@@ -88,6 +137,7 @@ void Load() {
     }
     if (kGame.load) kGame.load(&t);
     audio::SetOutputMode(s.audio_output);
+    if (first) Save();
 }
 
 namespace {
@@ -106,6 +156,7 @@ toml::table Table() {
                   {"custom_textures", s.custom_textures},
                   {"dump_textures", s.dump_textures},
                   {"texture_dump_format", int64_t(s.texture_dump_format)},
+                  {"language", s.language},
                   {"join_ip", s.join_ip},
                   {"audio_output", int64_t(s.audio_output)}};
     for (const Option& o : kGame.options) {

@@ -35,6 +35,13 @@ skipped. Changes apply at once and are saved to `settings.toml`. Its last two ro
 text at their proper shape: menus sit in the middle of the picture over a background that still fills it, and in
 a race the HUD keeps to its corners (while paused it moves to the middle with the pause menu). Auto turns it on when the resolution is 3:2 or wider.
 
+Language: the menu's Language row (A opens the list) sets the console language the game follows, as `language` in
+`settings.toml`. The list is the ten most spoken languages: English, Chinese, Hindi, Spanish, French, Arabic, Bengali,
+Portuguese, Russian and Urdu. This disc has text for English, Spanish and French; the others are placeholders and play
+in English. The first start takes the computer's language (English when it is none of the ten) and writes it to the
+file; after that only the menu or the file changes it. A change shows the next time the game starts. The disc's menu
+fonts have no accented letters, so French and Spanish show those as plain letters there.
+
 Controllers: plug one in before or during play. The first is player 1 (together with the keyboard), up to four.
 Xbox, PlayStation and Switch pads are read through SDL; if SDL finds none, Windows XInput is used instead.
 The buttons keep their positions (A/B/X/Y, or cross/circle/square/triangle), the bumpers are White (left) and
@@ -78,7 +85,7 @@ build, menus, a race, the Recomp Settings menu, windowed and borderless modes an
 drivers, a native desktop session, controllers, rumble, surround sound, the Steam Deck, and distributions with an
 older glibc than the build machine's.
 
-`./build.sh` builds it from source (its header lists the packages) and `./release.sh v1.1.0` packs the tarball.
+`./build.sh` builds it from source (its header lists the packages) and `./release.sh v1.2.0` packs the tarball.
 
 ## RecompLauncher
 

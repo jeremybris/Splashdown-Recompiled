@@ -24,6 +24,19 @@ inline const char* RendererName(Renderer r) {
 }
 Renderer DefaultRenderer();  // Vulkan on Wine and Proton, Direct3D 12 where it runs, else Direct3D 11
 
+// The language setting: the ten most spoken languages. xbox is the console's own number for one (XC_LANGUAGE), 0 where
+// the console never had the language: a game is then told English.
+struct Language {
+    const char* code;  // in the settings file
+    const char* name;
+    uint32_t xbox;
+};
+inline constexpr Language kLanguages[] = {
+    {"en", "English", 1}, {"zh", "Chinese", 8},  {"hi", "Hindi", 0},      {"es", "Spanish", 5}, {"fr", "French", 4},
+    {"ar", "Arabic", 0},  {"bn", "Bengali", 0},  {"pt", "Portuguese", 9}, {"ru", "Russian", 0}, {"ur", "Urdu", 0}};
+const char* SystemLanguage();  // the computer's language as a code above, "en" when it is none of them
+uint32_t XboxLanguage();       // what the console's language setting reads as
+
 struct Settings {
     DisplayMode display_mode = DisplayMode::Borderless;
     uint32_t width = 0, height = 0;  // 0 is the desktop mode
@@ -37,6 +50,7 @@ struct Settings {
     bool dump_textures = false;      // each texture once into textures\dumps\ beside the exe
     uint32_t texture_dump_format = 0;  // 0 PNG, 1 DDS
     uint32_t audio_output = 0;         // audio::kOutputAuto, Stereo, Surround or Mono
+    std::string language;                  // a kLanguages code; the computer's language on the first start
     std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
 };
 

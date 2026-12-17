@@ -311,6 +311,18 @@ at = 0x1CC740  # MU_Init, reached only through the XPP device type table
 at = 0x19E004  # WMA decoder XMediaObject Process, reached only through its vtable
 
 [[hook]]
+at = 0x6DDAE  # the text loader (0006DD70), its language argument in edi
+call = "GameLanguage"
+
+[[hook]]
+at = 0x6DF68  # the text loader, after it has written the language's font file name
+call = "GameLanguageFont"
+
+[[hook]]
+at = 0x130D60  # a text object measures its string before drawing it
+call = "TextWithoutAccents"
+
+[[hook]]
 at = 0x12E690  # after BinkOpen in the movie player
 call = "SkipIntroMovies"
 

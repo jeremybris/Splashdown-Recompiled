@@ -471,6 +471,77 @@
       "group": "Game"
     },
     {
+      "id": "language",
+      "label": "Language",
+      "help": "The console language the game follows. The first start takes the computer's language. This game has English, Spanish and French; the others play in English.",
+      "choices": [
+        {
+          "label": "English",
+          "set": {
+            "language": "\"en\""
+          }
+        },
+        {
+          "label": "Chinese (not in this game)",
+          "set": {
+            "language": "\"zh\""
+          }
+        },
+        {
+          "label": "Hindi (not in this game)",
+          "set": {
+            "language": "\"hi\""
+          }
+        },
+        {
+          "label": "Spanish",
+          "set": {
+            "language": "\"es\""
+          }
+        },
+        {
+          "label": "French",
+          "set": {
+            "language": "\"fr\""
+          }
+        },
+        {
+          "label": "Arabic (not in this game)",
+          "set": {
+            "language": "\"ar\""
+          }
+        },
+        {
+          "label": "Bengali (not in this game)",
+          "set": {
+            "language": "\"bn\""
+          }
+        },
+        {
+          "label": "Portuguese (not in this game)",
+          "set": {
+            "language": "\"pt\""
+          }
+        },
+        {
+          "label": "Russian (not in this game)",
+          "set": {
+            "language": "\"ru\""
+          }
+        },
+        {
+          "label": "Urdu (not in this game)",
+          "set": {
+            "language": "\"ur\""
+          }
+        }
+      ],
+      "defaults": {
+        "language": "\"en\""
+      },
+      "group": "Game"
+    },
+    {
       "id": "audio",
       "label": "Audio output",
       "help": "Automatic follows your sound device.",
