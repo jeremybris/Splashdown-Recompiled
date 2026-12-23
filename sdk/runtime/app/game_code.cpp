@@ -419,9 +419,12 @@ bool Link(const Target& target, Processes& run) {
 }
 
 bool Build(std::vector<Target>& targets) {
-    // a build cut short must not look finished: the stamp goes first and comes back with the linked DLL
+    // a build cut short must not look finished: the DLL goes first, as one without a stamp can look current, and then
+    // the stamp, which comes back with the linked DLL
     for (const Target& target : targets) {
         std::error_code ec;
+        fs::remove(CodeDll(*target.image), ec);
+        if (ec) continue;  // in use: its old stamp still says it is out of date
         fs::remove(StampFile(*target.image), ec);
     }
     Processes run;
@@ -761,6 +764,17 @@ std::string Utf8(const std::wstring& text) {
     return out;
 }
 
+// Current passes a DLL without a stamp (build.bat's), but a launcher looks for the stamp to see that setup is done
+void WriteMissingStamps(const GameFiles& game, const std::vector<Image>& images) {
+    for (const Image& image : images) {
+        Target target{&image};
+        std::error_code ec;
+        if (fs::exists(StampFile(image), ec) || !ReadXbe(game, image.xbe.c_str(), target.xbe)) continue;
+        if (StampFor(image, target.xbe, target.stamp) && Current(target))
+            std::ofstream(StampFile(image)) << target.stamp << "\n";
+    }
+}
+
 }  // namespace
 
 // The launcher's setup step (--prepare): no window, nothing asked. Progress goes to standard output as
@@ -773,6 +787,7 @@ int PrepareGameCodeOnly(const GameFiles& game) {
     std::vector<Target> stale = StaleTargets(game, images);
     int code = 0;
     if (stale.empty()) {
+        WriteMissingStamps(game, images);
         Say("progress 1 Already built");
     } else if (std::wstring blocker = Blocker(stale); !blocker.empty()) {
         Say(Utf8(blocker));

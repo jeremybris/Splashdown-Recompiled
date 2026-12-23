@@ -157,7 +157,7 @@ XDK 4531 is older than anything the SDK supported; these were needed for this ga
   failed `XInputGetState` as success, so every press was repeated on four ports and the menu selection
   wrapped back to where it started
 - RecompLauncher: `--game`, `--prepare` and `RECOMPLAUNCHER_DATA` (`app::GameArg`, `PrepareMode`, `DataDir`),
-  the build stamp removed before a build starts, settings strings saved in double quotes
+  the old DLL and its stamp removed before a build starts, a missing stamp written back, settings strings saved in double quotes
 - Disk size reported below 4 GiB (the game reads only the low dword and thought the disk was full)
 - Diagnostics: `XBE_VERBOSE`, `XBE_CAPTURE_FRAME=n,n`, `XBE_DUMP_PUSHBUFFER=dir`, `XBE_BACKGROUND`,
   dropped-draw logging, more detail in frame captures
