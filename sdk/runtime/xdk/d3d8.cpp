@@ -1310,9 +1310,11 @@ static void SyncStreams() {
             if (in.stream >= 0 && in.stream < 16) used |= 1u << in.stream;
         }
     }
+    // split screen draws each player's grid into the same surface: where the draw goes on screen tells whose it is
+    uint32_t view = g_state.viewport.y << 16 | (g_state.viewport.x & 0xFFFF);
     for (uint32_t i = 0; i < g_state.streams.size(); i++) {
         const auto& st = g_state.streams[i];
-        if (st.vb && (used >> i & 1)) g_backend->SyncStream(mem::VirtualFromPhysical(R32(st.vb + 4)));
+        if (st.vb && (used >> i & 1)) g_backend->SyncStream(mem::VirtualFromPhysical(R32(st.vb + 4)), view);
     }
 }
 

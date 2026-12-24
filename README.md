@@ -85,7 +85,7 @@ build, menus, a race, the Recomp Settings menu, windowed and borderless modes an
 drivers, a native desktop session, controllers, rumble, surround sound, the Steam Deck, and distributions with an
 older glibc than the build machine's.
 
-`./build.sh` builds it from source (its header lists the packages) and `./release.sh v1.2.0` packs the tarball.
+`./build.sh` builds it from source (its header lists the packages) and `./release.sh v1.2.2` packs the tarball.
 
 ## RecompLauncher
 
@@ -146,11 +146,12 @@ XDK 4531 is older than anything the SDK supported; these were needed for this ga
 - A vertex program loaded over the selected slot takes effect without another select (the riders' skinning)
 - Pushed command buffers may hold indexed draws (`RunPushBuffer` replays the water grid's triangle strip)
 - Render targets and depth surfaces bound as vertex streams: the GPU's result is copied back to game memory,
-  a frame late and without waiting; depth as D24S8, from a z or a w buffer (the water grid's wave data)
+  a frame late and without waiting; depth as D24S8, from a z or a w buffer (the water grid's wave data). Copies are kept
+  for each viewport they are drawn in, as split screen makes both players' water in the same surfaces
 - Screen space vertex programs no longer take the separable clip depth path (the UI was invisible)
 - DirectSound: cone, distance, rolloff and doppler setters for buffers and streams, speaker config override
 - `aspect` setting (0 by the output's shape, 1 4:3, 2 16:9) behind `app::Widescreen()`
-- Tests: `gpu::g_window_shot` saves the presented picture, overlay included (Direct3D 12 only)
+- Tests: `gpu::g_window_shot` saves the presented picture, overlay included
 - Controllers: Windows XInput is read when SDL finds no controller, and rumble also goes to XInput
   (`runtime/core/input.cpp`)
 - `XInputOpen` fails on an empty port, as on the console. The game opens all four ports at boot and reads a
@@ -171,4 +172,5 @@ set XBE_CAPTURE_FRAME=3300,3700
 Splashdown.exe
 ```
 
-`time:button` presses for 0.2 s, `time:button:seconds` holds. Captured frames are the game's own render output.
+`time:button` presses for 0.2 s, `time:button:seconds` holds. `SPLASHDOWN_INPUT2` does the same for a second controller, which
+connects with it (Vs. in the main menu needs one). Captured frames are the game's own render output.

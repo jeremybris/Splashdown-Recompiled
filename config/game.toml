@@ -341,8 +341,20 @@ call = "SkipLoadWait"
 on_true = 0x91EA2
 
 [[hook]]
-at = 0x3613E  # camera apply
+at = 0x208F8  # camera projection built
 call = "WidescreenProjection"
+
+[[hook]]
+at = 0x3613E  # camera apply
+call = "WidescreenMenuProjection"
+
+[[hook]]
+at = 0x123253  # water grid, near side vector
+call = "WidescreenWaterNear"
+
+[[hook]]
+at = 0x123548  # water grid, far side vector
+call = "WidescreenWaterFar"
 
 [[hook]]
 at = 0xB2680  # JetskiUIPageOptions enter

@@ -520,8 +520,9 @@ public:
     void Present(const Surface& front) override;
     void Sync(uint32_t data, uint32_t size) override;
     void SyncLate(uint32_t data) override;
-    bool DeliverLate(uint32_t data) override;
-    void RecordLate(uint32_t data) override;
+    bool DeliverLate(uint32_t data) override { return DeliverLateView(data, kLockView); }
+    void RecordLate(uint32_t data) override { RecordLateView(data, kLockView); }
+    void Stream(uint32_t data, uint32_t view) override;
     // the GPU is idle after it: every report asked for so far is written, as a title waiting on one expects
     void Flush() override {
         Submit(true);
@@ -805,7 +806,10 @@ private:
         uint32_t gh = 0;
         uint32_t next = 0;
     };
-    std::unordered_map<uint32_t, Late> late_;
+    std::unordered_map<uint64_t, Late> late_;  // by LateKey
+    std::unordered_map<uint64_t, uint64_t> streamed_;  // by LateKey, presents_ at the last Stream
+    bool DeliverLateView(uint32_t data, uint32_t view);
+    void RecordLateView(uint32_t data, uint32_t view);
     // a depth surface a title reads as data, as Splashdown does binding one as a vertex stream of its water grid
     struct LateDepth {
         Buffer rb[kFrames];
@@ -814,9 +818,10 @@ private:
         uint64_t delivered = 0;
         uint32_t gw = 0, gh = 0, w = 0, h = 0, next = 0;
     };
-    std::unordered_map<uint32_t, LateDepth> late_depth_;
-    bool DeliverLateDepth(uint32_t data);
-    void RecordLateDepth(uint32_t data);
+    std::unordered_map<uint64_t, LateDepth> late_depth_;         // by LateKey
+    std::unordered_map<uint32_t, uint32_t> late_in_guest_;  // by data address, the view whose copy is there
+    bool DeliverLateDepth(uint32_t data, uint32_t view);
+    void RecordLateDepth(uint32_t data, uint32_t view);
     std::mutex late_lock_;                    // DeliverLate runs on the title's thread
     std::atomic<uint64_t> presents_seen_{0};  // presents_ for DeliverLate
 
@@ -3292,27 +3297,30 @@ void VulkanBackend::SyncLate(uint32_t data) {
     RecordLate(data);
 }
 
-bool VulkanBackend::DeliverLate(uint32_t data) {
+bool VulkanBackend::DeliverLateView(uint32_t data, uint32_t view) {
     std::lock_guard lock(late_lock_);
-    auto it = late_.find(data);
-    if (it == late_.end()) return DeliverLateDepth(data);
+    auto it = late_.find(LateKey(data, view));
+    if (it == late_.end()) return DeliverLateDepth(data, view);
     Late& l = it->second;
     uint64_t done = Completed();
     uint64_t now = presents_seen_.load();
     int best = -1;
     for (int i = 0; i < kFrames; i++) {
         bool finished = l.value[i] && l.value[i] <= done;
-        bool recent = now - l.frame[i] <= uint64_t(kFrames) + 1;
+        // an old copy of a view beats leaving another view's in guest memory
+        bool recent = view != kLockView || now - l.frame[i] <= uint64_t(kFrames) + 1;
         bool newest = best < 0 || l.value[i] > l.value[best];
         if (finished && recent && newest) best = i;
     }
     if (best < 0) return false;
-    if (l.value[best] > l.delivered) {
+    auto [there, first] = late_in_guest_.try_emplace(data, view);
+    if (first || there->second != view || l.value[best] > l.delivered) {
         const uint8_t* p = l.rb[best].mem.map;
         uint32_t pitch = GuestPitch(l.gw);
         uint8_t* dst = static_cast<uint8_t*>(kernel::HostPtr(data));
         for (uint32_t y = 0; y < l.gh; y++) std::memcpy(dst + size_t(y) * pitch, p + size_t(y) * l.gw * 4, l.gw * 4);
         l.delivered = l.value[best];
+        there->second = view;
     }
     return true;
 }
@@ -3338,11 +3346,9 @@ void VulkanBackend::RecordLateCopy(Late& l, uint32_t slot, Image& src) {
     l.next = (slot + 1) % kFrames;
 }
 
-// late_lock_ held. The newest finished copy of a depth surface goes to guest memory as D24S8 with stencil 0: the host
-// keeps reversed float depth, 1 - z for a z buffer and w_scale * (far / w - 1) for a w buffer, which the console keeps
-// as w / far.
-bool VulkanBackend::DeliverLateDepth(uint32_t data) {
-    auto it = late_depth_.find(data);
+// late_lock_ held. The newest finished copy of the view's contents of a depth surface goes to guest memory.
+bool VulkanBackend::DeliverLateDepth(uint32_t data, uint32_t view) {
+    auto it = late_depth_.find(LateKey(data, view));
     if (it == late_depth_.end()) return false;
     LateDepth& l = it->second;
     uint64_t done = Completed();
@@ -3351,33 +3357,23 @@ bool VulkanBackend::DeliverLateDepth(uint32_t data) {
         if (l.value[i] && l.value[i] <= done && (best < 0 || l.value[i] > l.value[best])) best = i;
     }
     if (best < 0) return false;
-    if (l.value[best] <= l.delivered) return true;
+    auto [there, first] = late_in_guest_.try_emplace(data, view);
+    if (!first && there->second == view && l.value[best] <= l.delivered) return true;
     const uint8_t* p = l.rb[best].mem.map;
-    uint32_t pitch = GuestPitch(l.gw);
-    uint8_t* guest = static_cast<uint8_t*>(kernel::HostPtr(data));
-    double ws = l.w_scale[best];
-    for (uint32_t y = 0; y < l.gh; y++) {
-        const uint8_t* row = p + size_t(std::min(l.h - 1, (y * 2 + 1) * l.h / (l.gh * 2))) * l.w * 4;
-        uint8_t* out = guest + size_t(y) * pitch;
-        for (uint32_t x = 0; x < l.gw; x++) {
-            float d;
-            std::memcpy(&d, row + size_t(std::min(l.w - 1, (x * 2 + 1) * l.w / (l.gw * 2))) * 4, 4);
-            double z = ws != 0 ? ws / (double(d) + ws) : 1.0 - double(d);
-            uint32_t v = uint32_t(std::clamp(z, 0.0, 1.0) * 16777215.0 + 0.5) << 8;
-            std::memcpy(out + x * 4, &v, 4);
-        }
-    }
+    WriteGuestDepth({p, l.w, l.h, l.w * 4, 4, l.w_scale[best]}, l.gw, l.gh,
+                    static_cast<uint8_t*>(kernel::HostPtr(data)));
     l.delivered = l.value[best];
+    there->second = view;
     return true;
 }
 
 // in order with the draws: a copy of the depth surface's depth plane for a later DeliverLateDepth
-void VulkanBackend::RecordLateDepth(uint32_t data) {
+void VulkanBackend::RecordLateDepth(uint32_t data, uint32_t view) {
     for (auto& entry : targets_) {
         Target& t = entry.second;
         if (!t.depth || t.data != data || !t.gw || !t.gh || !t.img.image) continue;
         std::lock_guard lock(late_lock_);
-        LateDepth& l = late_depth_[data];
+        LateDepth& l = late_depth_[LateKey(data, view)];
         if (l.w != t.w || l.h != t.h || l.gw != t.gw || l.gh != t.gh) {
             for (Buffer& b : l.rb) Retire(b);
             l = LateDepth{};
@@ -3388,6 +3384,7 @@ void VulkanBackend::RecordLateDepth(uint32_t data) {
         }
         uint32_t slot = l.next;
         if (l.value[slot] > Completed()) return;  // the GPU is a whole ring behind
+        if (view != kLockView && LastFinished(l.value, slot, Completed())) return;
         Buffer& rb = l.rb[slot];
         if (!rb.buffer && !CreateBuffer(uint64_t(l.w) * l.h * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, kHostRead, rb)) return;
         Transition(t.img, kCopySource);
@@ -3411,10 +3408,25 @@ void VulkanBackend::RecordLateDepth(uint32_t data) {
     }
 }
 
-void VulkanBackend::RecordLate(uint32_t data) {
+// the first draw of a view in a frame brings its copy and starts the next one; the rest of its draws use the same, so
+// a grid drawn in pieces is of one frame
+void VulkanBackend::Stream(uint32_t data, uint32_t view) {
+    uint64_t key = LateKey(data, view);
+    {
+        std::lock_guard lock(late_lock_);
+        auto [last, first] = streamed_.try_emplace(key, presents_);
+        auto there = late_in_guest_.find(data);
+        if (!first && last->second == presents_ && there != late_in_guest_.end() && there->second == view) return;
+        last->second = presents_;
+    }
+    DeliverLateView(data, view);  // nothing finished yet in the first frames: the stream reads what is there
+    RecordLateView(data, view);
+}
+
+void VulkanBackend::RecordLateView(uint32_t data, uint32_t view) {
     auto it = targets_.find(TargetMapKey(data, false));
     if (it == targets_.end()) {
-        RecordLateDepth(data);
+        RecordLateDepth(data, view);
         return;
     }
     if (TargetStale(data)) return;
@@ -3425,11 +3437,12 @@ void VulkanBackend::RecordLate(uint32_t data) {
     t.sig = MemSig(t.data, t.bytes);
     t.read.clear();
     std::lock_guard lock(late_lock_);
-    Late& l = late_[data];
+    Late& l = late_[LateKey(data, view)];
     if (l.gw != t.gw || l.gh != t.gh) ResetLate(l, t);
     // a copy for a later lock, unless the GPU is a whole ring behind
     uint32_t slot = l.next;
     if (l.value[slot] > Completed()) return;
+    if (view != kLockView && LastFinished(l.value, slot, Completed())) return;
     Image* src = PrepareCopySource(t, l.down);
     if (src) RecordLateCopy(l, slot, *src);
 }

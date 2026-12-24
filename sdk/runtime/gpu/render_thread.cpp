@@ -48,7 +48,7 @@ constexpr uint32_t kHeaderRing = 1u << 20;  // guest memory for header copies; a
 
 enum class WaitFor : uint8_t { ReadBack, Resource, Fence, Flush, Copy, Frame, Count };
 
-enum class Op : uint8_t { State, Draw, Clear, Copy, Present, Sync, RecordLate, Flush, Gamma, ClearReport, GetReport };
+enum class Op : uint8_t { State, Draw, Clear, Copy, Present, Sync, RecordLate, Stream, Flush, Gamma, ClearReport, GetReport };
 
 struct Cmd {
     Op op;
@@ -220,11 +220,13 @@ public:
 
     void Sync(uint32_t data, uint32_t) override { ReadBack(data, false); }
 
-    void SyncStream(uint32_t data) override {
+    // the vertices are read from guest memory when the draw runs, so the copy is written there in order with the draws:
+    // written now, the next view's would replace it before this view's draw has run
+    void SyncStream(uint32_t data, uint32_t view) override {
         if (!drawn_.count(data)) return;
-        inner_->DeliverLate(data);  // nothing finished yet in the first frames: the stream reads what is there
-        Cmd c{Op::RecordLate};
+        Cmd c{Op::Stream};
         c.a = data;
+        c.b = view;
         cur_->cmds.push_back(c);
     }
 
@@ -559,6 +561,7 @@ private:
             case Op::Present: inner_->Present(c.s1); break;
             case Op::Sync: inner_->Sync(c.a, 0); break;
             case Op::RecordLate: inner_->RecordLate(c.a); break;
+            case Op::Stream: inner_->Stream(c.a, c.b); break;
             case Op::Flush: inner_->Flush(); break;
             case Op::Gamma: inner_->SetGamma(data); break;
             case Op::ClearReport: inner_->ClearReport(); break;

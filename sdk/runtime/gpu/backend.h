@@ -39,7 +39,14 @@ public:
     virtual bool DeliverLate(uint32_t) { return false; }
     // a vertex stream's memory before a draw: where the GPU draws to it (a title may bind a render target or a depth
     // surface as a stream), a finished copy a frame or two old is written to guest memory without waiting
-    virtual void SyncStream(uint32_t /*data_va*/) {}
+    // view tells apart draws that read different contents of the same surface in one frame: a split screen title draws
+    // each player's into it in turn, and each player's draws get that player's copy
+    virtual void SyncStream(uint32_t /*data_va*/, uint32_t /*view*/) {}
+    // SyncStream's work, on the thread that draws and in order with the draws
+    virtual void Stream(uint32_t data_va, uint32_t /*view*/) {
+        DeliverLate(data_va);
+        RecordLate(data_va);
+    }
     virtual void RecordLate(uint32_t) {}
     virtual void Flush() = 0;
     virtual void SetGamma(const uint8_t* ramp /*3 x 256*/) = 0;

@@ -8,6 +8,7 @@
 //
 // SPLASHDOWN_INPUT="12.0:start 14.5:a 16:down 16.5:a" in the environment presses each named button for 0.2 s (or at:button:seconds) at
 // that many seconds after the first poll (names: up down left right start back a b x y lt rt white black).
+// SPLASHDOWN_INPUT2 does the same for a second controller, which is connected while the variable is set.
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -82,10 +83,10 @@ struct Step {
     double hold;
 };
 
-const std::vector<Step>& Script() {
-    static const std::vector<Step> steps = [] {
+const std::vector<Step>& Script(int port) {
+    static const auto read = [](const char* variable) {
         std::vector<Step> v;
-        const char* s = std::getenv("SPLASHDOWN_INPUT");
+        const char* s = std::getenv(variable);
         if (!s) return v;
         std::string text(s);
         size_t i = 0;
@@ -108,8 +109,9 @@ const std::vector<Step>& Script() {
             i = end + 1;
         }
         return v;
-    }();
-    return steps;
+    };
+    static const std::vector<Step> steps[2] = {read("SPLASHDOWN_INPUT"), read("SPLASHDOWN_INPUT2")};
+    return steps[port];
 }
 
 }  // namespace
@@ -119,19 +121,19 @@ namespace keyboard {
 void Window(void* hwnd) { g_window = static_cast<decltype(g_window)>(hwnd); }
 
 void Pad(int port, input::Pad& p) {
-    if (port != 0) return;
+    if (port > 1) return;
     // a controller is always present on port 1: the keyboard
-    p.connected = true;
+    if (port == 0 || !Script(port).empty()) p.connected = true;
 
-    if (!Script().empty()) {
+    if (!Script(port).empty()) {
         using clock = std::chrono::steady_clock;
         static const clock::time_point start = clock::now();
         double t = std::chrono::duration<double>(clock::now() - start).count();
-        for (const Step& s : Script())
+        for (const Step& s : Script(port))
             if (t >= s.at && t < s.at + s.hold) Press(p, s.button);
     }
 
-    if (!Focused()) return;
+    if (port != 0 || !Focused()) return;
     constexpr struct {
         int vk, button;
     } kKeys[] = {{VK_UP, kUp},       {VK_DOWN, kDown},  {VK_LEFT, kLeft}, {VK_RIGHT, kRight}, {VK_RETURN, kStart},

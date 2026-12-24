@@ -82,16 +82,45 @@ void SkipCoversPage(X86Context& ctx, uint8_t* base) {
 // began, so the screen before them stays up that long. True skips the wait.
 bool SkipLoadWait(X86Context&, uint8_t*) { return !KeepIntro(); }
 
-// In the camera's apply (0003613E, esi the camera, its projection at +70): the game always builds a 4:3 projection.
-// For a 16:9 picture the horizontal scale becomes 9/16 of the vertical one, so the 640x480 frame holds a wider view
+// the menus' manager (vtable 001DDFDC) while they are up, 0 in a race
+static uint32_t g_menu_manager = 0;
+static bool WidescreenRace() { return app::Widescreen() && !g_menu_manager; }
+
+// Where the camera builds its projection (000208F8, eax the new matrix, before the camera copies it and derives its view
+// frustum and the matrix races draw with from it): the game always builds it for a 4:3 picture, or for half of one in
+// split screen. For a 16:9 picture the horizontal scale becomes 3/4 of that, so the 640x480 frame holds a wider view
 // squeezed sideways, and showing that frame at 16:9 gives it its shape back.
 void WidescreenProjection(X86Context& ctx, uint8_t* base) {
-    if (!app::Widescreen()) return;
-    float m0, m5;
+    if (!WidescreenRace()) return;
+    float m0;
+    std::memcpy(&m0, base + ctx.eax, 4);
+    m0 *= 0.75f;
+    std::memcpy(base + ctx.eax, &m0, 4);
+}
+
+// The menus' backdrop is a 3D object just as wide as a 4:3 picture: a wider view leaves bars beside it. There only the
+// projection the camera (esi) hands to Direct3D is narrowed (0003613E), which the backdrop is not drawn with.
+void WidescreenMenuProjection(X86Context& ctx, uint8_t* base) {
+    if (!app::Widescreen() || !g_menu_manager) return;
+    float m5;
     std::memcpy(&m5, base + ctx.esi + 0x70 + 5 * 4, 4);
-    m0 = m5 * (9.0f / 16.0f);
+    float m0 = m5 * (9.0f / 16.0f);
     std::memcpy(base + ctx.esi + 0x70, &m0, 4);
 }
+
+// The water is a grid of rays from the camera (001230F0), laid out from the camera's field of view and not from its
+// projection. Two vectors go from the middle of the picture to its side: at the near plane (esp+68 at 00123253), which
+// spaces the rays, and at the far plane (esp+40 at 00123548), which with the first bounds the part of the grid that is
+// filled in. A wider picture needs both a third longer, or the water ends short of its sides.
+static void WidenVector(uint8_t* at) {
+    if (!WidescreenRace()) return;
+    float side[3];
+    std::memcpy(side, at, sizeof side);
+    for (float& v : side) v *= 4.0f / 3.0f;
+    std::memcpy(at, side, sizeof side);
+}
+void WidescreenWaterNear(X86Context& ctx, uint8_t* base) { WidenVector(base + ctx.esp + 0x68); }
+void WidescreenWaterFar(X86Context& ctx, uint8_t* base) { WidenVector(base + ctx.esp + 0x40); }
 
 // The game's text loader (0006DD70, its argument the language: 0 English, 1 French, 2 German, 3 Italian, 4 Spanish,
 // 5 British, each a folder of AppStart\Loc) is called once at startup with English: this disc never asks the console
@@ -171,7 +200,6 @@ void OptionsPageAction(X86Context& ctx, uint8_t* base) {
 // - in a race a piece wholly in the left or right third keeps to that side, the rest stay in the middle; while
 //   paused (the flag at 002B25D4) the pause menu overlaps the corners, so everything goes to the middle as in menus
 // Objects spanning the whole width (fades, bars) are left alone.
-static uint32_t g_menu_manager = 0;
 void MenuManagerCreated(X86Context& ctx, uint8_t*) { g_menu_manager = ctx.esi; }
 void MenuManagerDestroyed(X86Context& ctx, uint8_t*) {
     if (g_menu_manager == ctx.edi) g_menu_manager = 0;

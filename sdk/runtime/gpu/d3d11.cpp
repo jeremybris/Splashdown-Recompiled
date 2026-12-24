@@ -242,8 +242,9 @@ public:
     void Present(const Surface& front) override;
     void Sync(uint32_t data, uint32_t size) override;
     void SyncLate(uint32_t data) override;
-    bool DeliverLate(uint32_t data) override;
-    void RecordLate(uint32_t data) override;
+    bool DeliverLate(uint32_t data) override { return DeliverLateView(data, kLockView); }
+    void RecordLate(uint32_t data) override { RecordLateView(data, kLockView); }
+    void Stream(uint32_t data, uint32_t view) override;
     void Flush() override;
     void SetGamma(const uint8_t* ramp) override;
     void ClearReport() override { counted_.clear(); }
@@ -444,7 +445,31 @@ private:
         uint64_t px_seq = 0;
         uint64_t delivered = 0;
     };
-    std::unordered_map<uint32_t, Late> late_;
+    std::unordered_map<uint64_t, Late> late_;  // by LateKey
+    std::unordered_map<uint64_t, uint64_t> streamed_;  // by LateKey, presents_ at the last Stream
+    bool DeliverLateView(uint32_t data, uint32_t view);
+    void RecordLateView(uint32_t data, uint32_t view);
+    // a depth surface a title reads as data, as Splashdown does binding one as a vertex stream of its water grid
+    struct LateDepth {
+        ComPtr<ID3D11Texture2D> rb[kLateCopies];
+        bool pending[kLateCopies] = {};
+        uint64_t frame[kLateCopies] = {};
+        float w_scale[kLateCopies] = {};
+        uint32_t gw = 0, gh = 0, w = 0, h = 0, next = 0;
+        std::vector<uint8_t> px;  // the newest finished copy as guest memory holds it
+        bool fresh = false;       // it has not been written to guest memory
+    };
+    std::unordered_map<uint64_t, LateDepth> late_depth_;         // by LateKey
+    std::unordered_map<uint32_t, uint32_t> late_in_guest_;  // by data address, the view whose copy is there
+    // The copies of a view's surfaces are drawn with together, so they become finished together, by the frame they were
+    // made in: a query of its own for each could finish one and not the next.
+    static constexpr int kFrameEvents = 8;
+    ComPtr<ID3D11Query> frame_event_[kFrameEvents];
+    uint64_t frame_event_of_[kFrameEvents] = {};
+    uint64_t frames_done_ = 0;  // the GPU is done with the frames before this one
+    void EndFrameEvent();
+    void DeliverLateDepth(uint32_t data, uint32_t view);
+    void RecordLateDepth(uint32_t data, uint32_t view);
     std::mutex late_lock_;                    // DeliverLate runs on the title's thread
     std::atomic<uint64_t> presents_seen_{0};  // presents_ for DeliverLate
 
@@ -1326,6 +1351,8 @@ void D3D11Backend::UploadConstants(const State& s, const DrawShaders& sh, const 
     FillFogConstants(s, sh.prog, c);
     FillCombinerConstants(s, c);
     FillDepthConstants(s, sh, k, c);
+    // kept through later z buffered draws: Splashdown ends its w buffered passes with a one row z buffered strip
+    if (bound_ds_ && c.zparams[0] != 0) bound_ds_->w_scale = c.zparams[0];
     bool reads_target = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
     float rt_shift = reads_target ? RenderTargetShift(s, sh, TargetScale()) : 0.0f;
     FillTextureConstants(s, stages, rt_shift, c);
@@ -1881,6 +1908,23 @@ void D3D11Backend::DrawFrame(Target* t) {
     if (t) BlitFrame(*t);
     RenderUi();
     constants_held_ = false;
+    // a test asked for the window's picture, overlay included (gpu::g_window_shot): shot_<n>.bmp in the data folder
+    if (int shot = g_window_shot.exchange(-1); shot >= 0) {
+        ComPtr<ID3D11Texture2D> bb_tex;
+        std::vector<uint8_t> px;
+        if (SUCCEEDED(swap_->GetBuffer(0, IID_PPV_ARGS(&bb_tex))) && ReadBack(bb_tex.Get(), bb_w_, bb_h_, px)) {
+            char name[32];
+            snprintf(name, sizeof(name), "shot_%d.bmp", shot);
+            if (FILE* f = _wfopen((app::DataDir() / name).c_str(), L"wb")) {
+                uint32_t size = bb_w_ * bb_h_ * 4, head[13] = {size + 54, 0, 54, 40, bb_w_, uint32_t(-int32_t(bb_h_)),
+                                                               1 | (32 << 16), 0, size, 2835, 2835, 0, 0};
+                fwrite("BM", 1, 2, f);
+                fwrite(head, 4, 13, f);
+                fwrite(px.data(), 1, size, f);
+                fclose(f);
+            }
+        }
+    }
 }
 
 void D3D11Backend::ReleaseOldTextures() {
@@ -1929,6 +1973,7 @@ void D3D11Backend::Present(const Surface& front) {
     bound_rt_ = bound_ds_ = nullptr;
 
     DeliverReports();
+    EndFrameEvent();
     presents_++;
     presents_seen_.store(presents_);
     PollLate();
@@ -2029,35 +2074,74 @@ void D3D11Backend::SyncLate(uint32_t data) {
     RecordLate(data);
 }
 
-bool D3D11Backend::DeliverLate(uint32_t data) {
+bool D3D11Backend::DeliverLateView(uint32_t data, uint32_t view) {
     std::lock_guard lock(late_lock_);
-    auto it = late_.find(data);
+    auto it = late_.find(LateKey(data, view));
     if (it == late_.end() || it->second.px.empty()) return false;
     Late& l = it->second;
-    if (presents_seen_.load() - l.px_frame > uint64_t(kLateCopies) + 1) return false;
-    if (l.px_seq > l.delivered) {
+    // an old copy of a view beats leaving another view's in guest memory
+    if (view == kLockView && presents_seen_.load() - l.px_frame > uint64_t(kLateCopies) + 1) return false;
+    auto [there, first] = late_in_guest_.try_emplace(data, view);
+    if (first || there->second != view || l.px_seq > l.delivered) {
         uint32_t pitch = GuestPitch(l.gw);
         uint8_t* dst = static_cast<uint8_t*>(kernel::HostPtr(data));
         for (uint32_t y = 0; y < l.gh; y++) std::memcpy(dst + size_t(y) * pitch, &l.px[size_t(y) * pitch], l.gw * 4);
         l.delivered = l.px_seq;
+        there->second = view;
     }
     return true;
+}
+
+// after the frame's last draw
+void D3D11Backend::EndFrameEvent() {
+    if (late_.empty() && late_depth_.empty()) return;
+    int slot = int(presents_ % kFrameEvents);
+    if (!frame_event_[slot]) {
+        D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT, 0};
+        if (FAILED(dev_->CreateQuery(&qd, &frame_event_[slot]))) return;
+    }
+    ctx_->End(frame_event_[slot].Get());
+    frame_event_of_[slot] = presents_;
 }
 
 // each finished copy into its surface's px, the newest last; never waits
 void D3D11Backend::PollLate() {
     std::lock_guard lock(late_lock_);
-    for (auto& [data, l] : late_) {
+    for (int i = 0; i < kFrameEvents; i++) {
+        if (!frame_event_[i] || frame_event_of_[i] < frames_done_) continue;
+        if (ctx_->GetData(frame_event_[i].Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+        frames_done_ = std::max(frames_done_, frame_event_of_[i] + 1);
+    }
+    for (auto& [key, l] : late_) {
         for (uint32_t k = 0; k < uint32_t(kLateCopies); k++) {
             uint32_t slot = (l.next + k) % kLateCopies;
             if (!l.pending[slot]) continue;
-            if (ctx_->GetData(l.done[slot].Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) continue;
+            if (uint32_t(key) != kLockView) {
+                if (l.frame[slot] >= frames_done_) continue;
+            } else if (ctx_->GetData(l.done[slot].Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) {
+                continue;
+            }
             l.pending[slot] = false;
             if (l.px_seq && l.frame[slot] < l.px_frame) continue;
             l.px.resize(size_t(GuestPitch(l.gw)) * l.gh);
             ReadRows(l.rb[slot].Get(), l.gw, l.gh, l.px.data(), GuestPitch(l.gw));
             l.px_frame = l.frame[slot];
             l.px_seq++;
+        }
+    }
+    for (auto& [key, l] : late_depth_) {
+        for (uint32_t k = 0; k < uint32_t(kLateCopies); k++) {  // oldest first
+            uint32_t slot = (l.next + k) % kLateCopies;
+            if (!l.pending[slot] || l.frame[slot] >= frames_done_) continue;
+            l.pending[slot] = false;
+            D3D11_MAPPED_SUBRESOURCE m;
+            if (FAILED(ctx_->Map(l.rb[slot].Get(), 0, D3D11_MAP_READ, 0, &m))) continue;
+            l.px.resize(size_t(GuestPitch(l.gw)) * l.gh);
+            // the staging copy has the depth surface's own layout: the float depth, then the stencil's 4 bytes
+            WriteGuestDepth({static_cast<const uint8_t*>(m.pData), l.w, l.h, m.RowPitch, 8, l.w_scale[slot]}, l.gw, l.gh,
+                            l.px.data());
+            ctx_->Unmap(l.rb[slot].Get(), 0);
+            l.fresh = true;
         }
     }
 }
@@ -2091,7 +2175,76 @@ void D3D11Backend::RecordLateCopy(Late& l, ID3D11Texture2D* src) {
     l.next = (slot + 1) % kLateCopies;
 }
 
-void D3D11Backend::RecordLate(uint32_t data) {
+// the newest finished copy of the view's contents of a depth surface goes to guest memory; never waits
+void D3D11Backend::DeliverLateDepth(uint32_t data, uint32_t view) {
+    auto it = late_depth_.find(LateKey(data, view));
+    if (it == late_depth_.end() || it->second.px.empty()) return;
+    LateDepth& l = it->second;
+    auto [there, first] = late_in_guest_.try_emplace(data, view);
+    if (!first && there->second == view && !l.fresh) return;
+    uint32_t pitch = GuestPitch(l.gw);
+    uint8_t* dst = static_cast<uint8_t*>(kernel::HostPtr(data));
+    for (uint32_t y = 0; y < l.gh; y++) std::memcpy(dst + size_t(y) * pitch, &l.px[size_t(y) * pitch], l.gw * 4);
+    l.fresh = false;
+    there->second = view;
+}
+
+// in order with the draws: a copy of the depth surface for a later DeliverLateDepth
+void D3D11Backend::RecordLateDepth(uint32_t data, uint32_t view) {
+    for (auto& entry : targets_) {
+        Target& t = entry.second;
+        if (!t.depth || t.data != data || !t.gw || !t.gh || !t.res) continue;
+        LateDepth& l = late_depth_[LateKey(data, view)];
+        if (l.w != t.w || l.h != t.h || l.gw != t.gw || l.gh != t.gh) {
+            l = LateDepth{};
+            l.w = t.w;
+            l.h = t.h;
+            l.gw = t.gw;
+            l.gh = t.gh;
+        }
+        uint32_t slot = l.next;
+        if (l.pending[slot]) return;  // the GPU is a whole ring behind
+        if (!l.rb[slot]) {
+            D3D11_TEXTURE2D_DESC td;
+            t.res->GetDesc(&td);
+            td.Usage = D3D11_USAGE_STAGING;
+            td.BindFlags = 0;
+            td.MiscFlags = 0;
+            td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(dev_->CreateTexture2D(&td, nullptr, &l.rb[slot]))) return;
+        }
+        ctx_->CopyResource(l.rb[slot].Get(), t.res.Get());
+        l.pending[slot] = true;
+        l.frame[slot] = presents_;
+        l.w_scale[slot] = t.w_scale;
+        l.next = (slot + 1) % kLateCopies;
+        return;
+    }
+}
+
+// the first draw of a view in a frame brings its copy and starts the next one; the rest of its draws use the same, so
+// a grid drawn in pieces is of one frame
+void D3D11Backend::Stream(uint32_t data, uint32_t view) {
+    uint64_t key = LateKey(data, view);
+    {
+        std::lock_guard lock(late_lock_);
+        auto [last, first] = streamed_.try_emplace(key, presents_);
+        auto there = late_in_guest_.find(data);
+        if (!first && last->second == presents_ && there != late_in_guest_.end() && there->second == view) return;
+        last->second = presents_;
+    }
+    // nothing finished yet in the first frames: the stream reads what is there
+    if (targets_.count(TargetMapKey(data, false))) {
+        DeliverLateView(data, view);
+        RecordLateView(data, view);
+    } else {
+        std::lock_guard lock(late_lock_);
+        DeliverLateDepth(data, view);
+        RecordLateDepth(data, view);
+    }
+}
+
+void D3D11Backend::RecordLateView(uint32_t data, uint32_t view) {
     auto it = targets_.find(TargetMapKey(data, false));
     if (it == targets_.end() || TargetStale(data)) return;
     Target& t = it->second;
@@ -2101,7 +2254,7 @@ void D3D11Backend::RecordLate(uint32_t data) {
     t.sig = MemSig(t.data, t.bytes);
     t.read.clear();
     std::lock_guard lock(late_lock_);
-    Late& l = late_[data];
+    Late& l = late_[LateKey(data, view)];
     if (l.gw != t.gw || l.gh != t.gh) ResetLate(l, t);
     // a copy for a later lock, unless the GPU is a whole ring behind
     if (l.pending[l.next]) return;

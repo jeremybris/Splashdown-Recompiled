@@ -284,6 +284,27 @@ GuestPoint ReadGuestPoint(uint32_t points, uint32_t i);
 DrawnRect ReadDrawnRect(uint32_t src_rects, uint32_t dst_points, uint32_t i);
 UINT ScaleUnsigned(int32_t v, float sc);
 
+// a depth surface as read back: float depth first in each stride bytes
+struct DepthCopy {
+    const uint8_t* px;
+    uint32_t w, h, row_pitch, stride;
+    float w_scale;
+};
+void WriteGuestDepth(const DepthCopy& c, uint32_t gw, uint32_t gh, uint8_t* guest);
+// a surface's copies are kept by its data address and SyncStream's view; kLockView is a lock's
+inline constexpr uint32_t kLockView = ~0u;
+inline uint64_t LateKey(uint32_t data, uint32_t view) { return uint64_t(data) << 32 | view; }
+// a ring's slot holds its only finished copy (fences up to done are passed): with that written over, a view would have
+// none to deliver until the GPU catches up
+template <size_t N>
+bool LastFinished(const uint64_t (&fence)[N], uint32_t slot, uint64_t done) {
+    if (!fence[slot]) return false;
+    for (size_t i = 0; i < N; i++) {
+        if (i != slot && fence[i] && fence[i] <= done) return false;
+    }
+    return true;
+}
+
 // one F3 frame capture: every draw in a text file, each target as the frame leaves it, the textures it read
 struct CaptureLog {
     FILE* file = nullptr;

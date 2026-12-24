@@ -788,6 +788,25 @@ void CaptureShader(CaptureLog& cap, const char* kind, uint64_t key, const std::s
 
 }  // namespace
 
+// a depth surface's copy to guest memory as D24S8 with stencil 0, by the nearest host pixel: the host keeps reversed
+// float depth, 1 - z for a z buffer (w_scale 0) and w_scale * (far / w - 1) for a w buffer, which the console keeps as
+// w / far
+void WriteGuestDepth(const DepthCopy& c, uint32_t gw, uint32_t gh, uint8_t* guest) {
+    uint32_t pitch = GuestPitch(gw);
+    double ws = c.w_scale;
+    for (uint32_t y = 0; y < gh; y++) {
+        const uint8_t* row = c.px + size_t(std::min(c.h - 1, (y * 2 + 1) * c.h / (gh * 2))) * c.row_pitch;
+        uint8_t* out = guest + size_t(y) * pitch;
+        for (uint32_t x = 0; x < gw; x++) {
+            float d;
+            std::memcpy(&d, row + size_t(std::min(c.w - 1, (x * 2 + 1) * c.w / (gw * 2))) * c.stride, 4);
+            double z = ws != 0 ? ws / (double(d) + ws) : 1.0 - double(d);
+            uint32_t v = uint32_t(std::clamp(z, 0.0, 1.0) * 16777215.0 + 0.5) << 8;
+            std::memcpy(out + x * 4, &v, 4);
+        }
+    }
+}
+
 void StartCapture(CaptureLog& cap) {
     std::time_t now = std::time(nullptr);
     char stamp[32];

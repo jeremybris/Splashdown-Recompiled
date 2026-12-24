@@ -201,11 +201,12 @@ public:
     void Present(const Surface& front) override;
     void WaitGpuFrame(uint64_t n) override;
     void Sync(uint32_t data, uint32_t size) override;
-    bool DeliverLateDepth(uint32_t data);
-    void RecordLateDepth(uint32_t data);
+    bool DeliverLateDepth(uint32_t data, uint32_t view);
+    void RecordLateDepth(uint32_t data, uint32_t view);
     void SyncLate(uint32_t data) override;
-    bool DeliverLate(uint32_t data) override;
-    void RecordLate(uint32_t data) override;
+    bool DeliverLate(uint32_t data) override { return DeliverLateView(data, kLockView); }
+    void RecordLate(uint32_t data) override { RecordLateView(data, kLockView); }
+    void Stream(uint32_t data, uint32_t view) override;
     void Flush() override;
     void SetGamma(const uint8_t* ramp) override;
     void ClearReport() override { counted_.clear(); }
@@ -514,8 +515,12 @@ private:
         uint64_t delivered = 0;
         uint32_t gw = 0, gh = 0, w = 0, h = 0, row_pitch = 0, next = 0;
     };
-    std::unordered_map<uint32_t, LateDepth> late_depth_;
-    std::unordered_map<uint32_t, Late> late_;
+    std::unordered_map<uint64_t, LateDepth> late_depth_;         // by LateKey
+    std::unordered_map<uint32_t, uint32_t> late_in_guest_;  // by data address, the view whose copy is there
+    std::unordered_map<uint64_t, Late> late_;  // by LateKey
+    std::unordered_map<uint64_t, uint64_t> streamed_;  // by LateKey, presents_ at the last Stream
+    bool DeliverLateView(uint32_t data, uint32_t view);
+    void RecordLateView(uint32_t data, uint32_t view);
     std::mutex late_lock_;                      // DeliverLate runs on the title's thread
     std::atomic<uint64_t> presents_seen_{0};    // presents_ for DeliverLate
     std::atomic<uint64_t> present_fence_[kFrames + 1] = {};  // by presents_, for WaitGpuFrame
@@ -2511,17 +2516,18 @@ void D3D12Backend::SyncLate(uint32_t data) {
     RecordLate(data);
 }
 
-bool D3D12Backend::DeliverLate(uint32_t data) {
+bool D3D12Backend::DeliverLateView(uint32_t data, uint32_t view) {
     std::lock_guard lock(late_lock_);
-    auto it = late_.find(data);
-    if (it == late_.end()) return DeliverLateDepth(data);
+    auto it = late_.find(LateKey(data, view));
+    if (it == late_.end()) return DeliverLateDepth(data, view);
     Late& l = it->second;
     uint64_t done = fence_->GetCompletedValue();
     uint64_t now = presents_seen_.load();
     int best = -1;
     for (int i = 0; i < kFrames; i++) {
         bool finished = l.fence[i] && l.fence[i] <= done;
-        bool recent = now - l.frame[i] <= uint64_t(kFrames) + 1;
+        // an old copy of a view beats leaving another view's in guest memory
+        bool recent = view != kLockView || now - l.frame[i] <= uint64_t(kFrames) + 1;
         bool newest = best < 0 || l.fence[i] > l.fence[best];
         if (finished && recent && newest) best = i;
     }
@@ -2534,7 +2540,8 @@ bool D3D12Backend::DeliverLate(uint32_t data) {
         }
         return false;
     }
-    if (l.fence[best] > l.delivered) {
+    auto [there, first] = late_in_guest_.try_emplace(data, view);
+    if (first || there->second != view || l.fence[best] > l.delivered) {
         uint8_t* p = nullptr;
         // the last row is not padded to the pitch: a range to the end of the pitch fails to map
         D3D12_RANGE rr{0, size_t(l.row_pitch) * (l.gh - 1) + l.gw * 4};
@@ -2545,6 +2552,7 @@ bool D3D12Backend::DeliverLate(uint32_t data) {
         D3D12_RANGE none{0, 0};
         l.rb[best]->Unmap(0, &none);
         l.delivered = l.fence[best];
+        there->second = view;
     }
     return true;
 }
@@ -2598,11 +2606,9 @@ void D3D12Backend::RecordLateCopy(Late& l, uint32_t slot, ID3D12Resource* src) {
     l.next = (slot + 1) % kFrames;
 }
 
-// late_lock_ held. The newest finished copy of a depth surface goes to guest memory as D24S8 with stencil 0: the host
-// keeps reversed float depth, 1 - z for a z buffer and w_scale * (far / w - 1) for a w buffer, which the console keeps
-// as w / far.
-bool D3D12Backend::DeliverLateDepth(uint32_t data) {
-    auto it = late_depth_.find(data);
+// late_lock_ held. The newest finished copy of the view's contents of a depth surface goes to guest memory.
+bool D3D12Backend::DeliverLateDepth(uint32_t data, uint32_t view) {
+    auto it = late_depth_.find(LateKey(data, view));
     if (it == late_depth_.end()) return false;
     LateDepth& l = it->second;
     uint64_t done = fence_->GetCompletedValue();
@@ -2611,37 +2617,27 @@ bool D3D12Backend::DeliverLateDepth(uint32_t data) {
         if (l.fence[i] && l.fence[i] <= done && (best < 0 || l.fence[i] > l.fence[best])) best = i;
     }
     if (best < 0) return false;
-    if (l.fence[best] <= l.delivered) return true;
+    auto [there, first] = late_in_guest_.try_emplace(data, view);
+    if (!first && there->second == view && l.fence[best] <= l.delivered) return true;
     uint8_t* p = nullptr;
     D3D12_RANGE rr{0, size_t(l.row_pitch) * (l.h - 1) + size_t(l.w) * 4};
     if (FAILED(l.rb[best]->Map(0, &rr, reinterpret_cast<void**>(&p)))) return false;
-    uint32_t pitch = GuestPitch(l.gw);
-    uint8_t* guest = static_cast<uint8_t*>(kernel::HostPtr(data));
-    double ws = l.w_scale[best];
-    for (uint32_t y = 0; y < l.gh; y++) {
-        const uint8_t* row = p + size_t(std::min(l.h - 1, (y * 2 + 1) * l.h / (l.gh * 2))) * l.row_pitch;
-        uint8_t* out = guest + size_t(y) * pitch;
-        for (uint32_t x = 0; x < l.gw; x++) {
-            float d;
-            std::memcpy(&d, row + size_t(std::min(l.w - 1, (x * 2 + 1) * l.w / (l.gw * 2))) * 4, 4);
-            double z = ws != 0 ? ws / (double(d) + ws) : 1.0 - double(d);
-            uint32_t v = uint32_t(std::clamp(z, 0.0, 1.0) * 16777215.0 + 0.5) << 8;
-            std::memcpy(out + x * 4, &v, 4);
-        }
-    }
+    WriteGuestDepth({p, l.w, l.h, l.row_pitch, 4, l.w_scale[best]}, l.gw, l.gh,
+                    static_cast<uint8_t*>(kernel::HostPtr(data)));
     D3D12_RANGE none{0, 0};
     l.rb[best]->Unmap(0, &none);
     l.delivered = l.fence[best];
+    there->second = view;
     return true;
 }
 
 // in order with the draws: a copy of the depth surface's depth plane for a later DeliverLateDepth
-void D3D12Backend::RecordLateDepth(uint32_t data) {
+void D3D12Backend::RecordLateDepth(uint32_t data, uint32_t view) {
     for (auto& entry : targets_) {
         Target& t = entry.second;
         if (!t.depth || t.data != data || !t.gw || !t.gh || !t.res) continue;
         std::lock_guard lock(late_lock_);
-        LateDepth& l = late_depth_[data];
+        LateDepth& l = late_depth_[LateKey(data, view)];
         if (l.w != t.w || l.h != t.h || l.gw != t.gw || l.gh != t.gh) {
             for (auto& r : l.rb) {
                 if (r) CurrentFrame().garbage.push_back(r);
@@ -2654,6 +2650,7 @@ void D3D12Backend::RecordLateDepth(uint32_t data) {
         }
         uint32_t slot = l.next;
         if (l.fence[slot] > fence_->GetCompletedValue()) return;  // the GPU is a whole ring behind
+        if (view != kLockView && LastFinished(l.fence, slot, fence_->GetCompletedValue())) return;
         D3D12_RESOURCE_DESC rd = t.res->GetDesc();
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
         UINT rows;
@@ -2681,10 +2678,25 @@ void D3D12Backend::RecordLateDepth(uint32_t data) {
     }
 }
 
-void D3D12Backend::RecordLate(uint32_t data) {
+// the first draw of a view in a frame brings its copy and starts the next one; the rest of its draws use the same, so
+// a grid drawn in pieces is of one frame
+void D3D12Backend::Stream(uint32_t data, uint32_t view) {
+    uint64_t key = LateKey(data, view);
+    {
+        std::lock_guard lock(late_lock_);
+        auto [last, first] = streamed_.try_emplace(key, presents_);
+        auto there = late_in_guest_.find(data);
+        if (!first && last->second == presents_ && there != late_in_guest_.end() && there->second == view) return;
+        last->second = presents_;
+    }
+    DeliverLateView(data, view);  // nothing finished yet in the first frames: the stream reads what is there
+    RecordLateView(data, view);
+}
+
+void D3D12Backend::RecordLateView(uint32_t data, uint32_t view) {
     auto it = targets_.find(TargetMapKey(data, false));
     if (it == targets_.end()) {
-        RecordLateDepth(data);
+        RecordLateDepth(data, view);
         return;
     }
     if (TargetStale(data)) return;
@@ -2695,7 +2707,7 @@ void D3D12Backend::RecordLate(uint32_t data) {
     t.sig = MemSig(t.data, t.bytes);
     t.read.clear();
     std::lock_guard lock(late_lock_);
-    Late& l = late_[data];
+    Late& l = late_[LateKey(data, view)];
     if (l.gw != t.gw || l.gh != t.gh) {
         if (diag::Perf()) LOG_FIRST(16, "perf: late %08X ring reset, %ux%u -> %ux%u", data, l.gw, l.gh, t.gw, t.gh);
         ResetLate(l, t);
@@ -2703,6 +2715,7 @@ void D3D12Backend::RecordLate(uint32_t data) {
     // a copy for a later lock, unless the GPU is a whole ring behind
     uint32_t slot = l.next;
     if (l.fence[slot] > fence_->GetCompletedValue()) return;
+    if (view != kLockView && LastFinished(l.fence, slot, fence_->GetCompletedValue())) return;
     ID3D12Resource* src = PrepareLateSource(t, l);
     if (!src) return;
     RecordLateCopy(l, slot, src);
