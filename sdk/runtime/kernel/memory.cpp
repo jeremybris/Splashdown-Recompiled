@@ -317,17 +317,30 @@ uint32_t FreeVirtual(uint32_t& base, uint32_t& size, uint32_t type) {
     uint32_t start;
     Reservation* r = FindReservation(base, &start);
     if (!r) return 0xC000009F;  // STATUS_MEMORY_NOT_ALLOCATED
+    uint32_t limit = start + r->size;
+    uint32_t first = base & ~(kPage - 1);
+    uint32_t end = size ? (base + size + kPage - 1) & ~(kPage - 1) : limit;
+    if (end > limit) return 0xC000001A;  // STATUS_UNABLE_TO_FREE_VM
     if (type & kMemRelease) {
-        uint32_t sz = r->size;
-        Decommit(start, sz);
+        // without a size the whole reservation goes. With one only those pages do: the heap gives back the tail of a
+        // large block it grew, and keeps the rest
+        if (!size) first = start;
+        Reservation whole = std::move(*r);
         g_reserved.erase(start);
-        g_user.Release(start, sz);
-        base = start;
-        size = sz;
+        auto keep = [&](uint32_t from, uint32_t to) {
+            if (from == to) return;
+            auto page = whole.commit.begin();
+            g_reserved[from] = Reservation{to - from, whole.protect,
+                                           std::vector<uint8_t>(page + (from - start) / kPage, page + (to - start) / kPage)};
+        };
+        keep(start, first);
+        keep(end, limit);
+        Decommit(first, end - first);
+        g_user.Release(first, end - first);
+        base = first;
+        size = end - first;
         return 0;
     }
-    uint32_t first = base & ~(kPage - 1);
-    uint32_t end = size ? (base + size + kPage - 1) & ~(kPage - 1) : start + r->size;
     Decommit(first, end - first);
     for (uint32_t p = first; p < end; p += kPage) r->commit[(p - start) / kPage] = 0;
     base = first;

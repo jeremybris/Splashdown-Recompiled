@@ -1,5 +1,5 @@
-// The Recomp Settings menu: an overlay opened with Y on the game's Options page (the game hooks call OnOptionsEnter
-// and OnOptionsMenuButton), driven by controller 1 or the keyboard, drawn with ImGui over the game's frame. While it is
+// The Recomp Settings and Cheat Codes menus: overlays opened with Y and X on the game's Options page (the game hooks
+// call OnOptionsEnter, OnOptionsMenuButton and OnOptionsCheatButton), driven by controller 1 or the keyboard, drawn with ImGui over the game's frame. While it is
 // open the game gets no input. Changes apply at once and are saved to the settings file when it closes.
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -29,6 +29,7 @@
 #include <imgui.h>
 
 #include "app/app.h"
+#include "cheats.h"
 #include "core/input.h"
 #include "core/log.h"
 #include "gpu/backend.h"
@@ -65,6 +66,24 @@ const char* const kRowHelp[kRows] = {
     "Puts every setting in this menu back to what it is when the game is first installed.",
 };
 
+const char* const kCheatNames[kCheats] = {
+    "Unlock All Stages",        "Unlock All Characters",   "Unlock All Wetsuits",     "Unlock All Ending Movies",
+    "Hard Tracks, Normal AI",   "Expert AI",               "Max Performance Meter",   "Can't Be Knocked Off",
+    "Time Trial: Race a UFO",   "Time Trial: Race an F-18", "Time Trial: Race the Ghost"};
+const char* const kCheatHelp[kCheats] = {
+    "Every course can be chosen. Your own progress is kept and comes back when this is off.",
+    "Every rider can be chosen. Your own progress is kept and comes back when this is off.",
+    "Every rider has every wetsuit. Your own progress is kept and comes back when this is off.",
+    "Every rider's ending movie can be watched. Your own progress is kept and comes back when this is off.",
+    "The hard tracks are raced against riders of normal skill.",
+    "The other riders race at their best.",
+    "The performance meter stays full.",
+    "Other riders cannot knock you off your Sea-Doo. Hitting a wall hard still can, as in the original game.",
+    "The ghost in Time Trials is a UFO. Turns the other two Time Trial cheats off.",
+    "The ghost in Time Trials is an F-18 jet. Turns the other two Time Trial cheats off.",
+    "The ghost in Time Trials is the rider you chose, as it is with no cheat on. Turns the other two off.",
+};
+
 const uint32_t kScales[] = {50, 75, 100, 150, 200, 300};
 const uint32_t kAnisos[] = {0, 2, 4, 8, 16};
 // 0 is unlimited and app::kFpsCapRefresh the display's rate: kept in this order, not by value. Nothing under 60:
@@ -95,6 +114,8 @@ std::mutex g_lock;  // everything below
 bool g_list = false;  // the Language row's list is open
 int g_list_sel = 0;
 bool g_open = false;
+bool g_cheat_page = false;  // the open menu is Cheat Codes
+bool g_right_trigger = false;  // held at the last poll
 bool g_wait_release = false;  // the game gets no input until every button is up
 int g_sel = 0;
 bool g_armed = false;  // Quit Game or Default got A once and asks for it again
@@ -113,7 +134,7 @@ bool OnOptionsPage() {
            !kernel::R32(mgr + 0x14C) && !kernel::R32(mgr + 0x150);
 }
 
-enum : uint32_t { kUp = 1, kDown = 2, kLeft = 4, kRight = 8, kAccept = 16, kCancel = 32, kMenu = 64 };
+enum : uint32_t { kUp = 1, kDown = 2, kLeft = 4, kRight = 8, kAccept = 16, kCancel = 32, kMenu = 64, kCheatMenu = 128 };
 
 uint32_t Held(const input::Pad& p) {
     uint32_t h = 0;
@@ -124,6 +145,7 @@ uint32_t Held(const input::Pad& p) {
     if (p.analog[0] > 0x40) h |= kAccept;                           // A
     if (p.analog[1] > 0x40 || (p.buttons & 0x20)) h |= kCancel;      // B, Back
     if (p.analog[3] > 0x40 || (p.buttons & 0x10)) h |= kMenu;        // Y, Start
+    if (p.analog[2] > 0x40) h |= kCheatMenu;                        // X
     return h;
 }
 
@@ -243,6 +265,7 @@ void ResetLocked() {
     s.fps_cap = fresh.fps_cap;
     s.aniso = fresh.aniso;
     g_skip_intros = true;
+    std::fill(std::begin(g_cheats), std::end(g_cheats), false);
     s.language = app::SystemLanguage();
     g_apply_at = Now() + 0.3;
     LOGI("recomp: settings reset to their defaults");
@@ -256,7 +279,7 @@ void CloseLocked() {
         app::ApplyDisplay();
     }
     app::Save();
-    LOGI("recomp: settings menu closed");
+    LOGI("recomp: %s menu closed", g_cheat_page ? "cheat codes" : "settings");
     app::LogSettings();
 }
 
@@ -326,18 +349,33 @@ void OnOptionsEnter(uint32_t manager) {
     g_ui_manager = manager;
 }
 
-// game thread: the Options page got Y
-void OnOptionsMenuButton() {
+namespace {
+void OpenMenu(bool cheats) {
     std::lock_guard lock(g_lock);
     if (g_open) return;
     BuildModes();
     g_open = true;
+    g_cheat_page = cheats;
     g_list = false;
     g_sel = 0;
     g_armed = false;
     g_prev = ~0u;  // what is held now is no press
     g_apply_at = 0;
-    LOGI("recomp: settings menu opened");
+    LOGI("recomp: %s menu opened", cheats ? "cheat codes" : "settings");
+}
+}  // namespace
+
+// game thread: the Options page got Y
+void OnOptionsMenuButton() { OpenMenu(false); }
+
+// game thread: the Options page got X. With the right trigger held it is part of the game's own cheat sequence.
+void OnOptionsCheatButton() {
+    bool sequence;
+    {
+        std::lock_guard lock(g_lock);
+        sequence = g_right_trigger;
+    }
+    if (!sequence) OpenMenu(true);
 }
 
 bool Open() {
@@ -347,7 +385,9 @@ bool Open() {
 
 // after the keyboard: controller 1 drives the menu while it is open, and the game sees an idle pad
 void Pad(int port, input::Pad& p) {
+    if (port == 0) SyncCheats();
     std::lock_guard lock(g_lock);
+    if (port == 0) g_right_trigger = p.analog[7] > 0x40;
     if (!g_open && !g_wait_release) return;
     bool connected = p.connected;
     if (port == 0) {
@@ -364,7 +404,16 @@ void Pad(int port, input::Pad& p) {
                 g_repeat_at = now + 0.12;
             }
             g_prev = held;
-            if (g_list) {
+            if (g_cheat_page) {
+                if (pressed & kUp) g_sel = (g_sel + kCheats - 1) % kCheats;
+                if (pressed & kDown) g_sel = (g_sel + 1) % kCheats;
+                if (pressed & (kLeft | kRight | kAccept)) {
+                    SetCheat(g_sel, !g_cheats[g_sel]);
+                    LOGI("recomp: cheat \"%s\" %s", kCheatNames[g_sel], g_cheats[g_sel] ? "on" : "off");
+                }
+                if (pressed & (kCancel | kCheatMenu)) CloseLocked();
+                pressed = 0;
+            } else if (g_list) {
                 // the list takes the presses: up and down move, A takes the language, B leaves it as it was
                 if (pressed & kUp) g_list_sel = (g_list_sel + kLanguageCount - 1) % kLanguageCount;
                 if (pressed & kDown) g_list_sel = (g_list_sel + 1) % kLanguageCount;
@@ -379,7 +428,9 @@ void Pad(int port, input::Pad& p) {
             if (pressed & kUp) g_sel = (g_sel + kRows - 1) % kRows;
             if (pressed & kDown) g_sel = (g_sel + 1) % kRows;
             if (g_sel < kQuit || (pressed & ~kAccept)) g_armed &= !pressed;
-            if (g_sel >= kQuit) {
+            if (g_cheat_page) {
+                // done above
+            } else if (g_sel >= kQuit) {
                 // A twice. Quit: the settings are saved and the window closes as from its close button
                 if ((pressed & kAccept) && !std::exchange(g_armed, true)) pressed &= ~kAccept;
                 if (pressed & kAccept) {
@@ -410,11 +461,12 @@ void Pad(int port, input::Pad& p) {
 
 // each frame inside the ImGui frame
 void Ui(double) {
-    bool open, list;
+    bool open, list, cheats;
     int sel, list_sel;
     {
         std::lock_guard lock(g_lock);
         open = g_open;
+        cheats = g_cheat_page;
         sel = g_sel;
         list = g_list;
         list_sel = g_list_sel;
@@ -444,13 +496,20 @@ void Ui(double) {
         // the game's 640 wide 2D layer sits in the middle of the picture; its Back legend starts at x 392, y 437
         const float kLegendsLeft = 378, kLegendsY = 436.5f;
         float size = 17 * u, gx = x0 + (vw - 640 * u) / 2;
-        float tw = font->CalcTextSizeA(size, FLT_MAX, 0, "Recomp Settings").x;
-        float cx = gx + kLegendsLeft * u - tw - 15 * u, cy = y0 + kLegendsY * u;
-        dl->AddCircleFilled({cx, cy}, 10.5f * u, IM_COL32(20, 20, 20, 255), 24);
-        dl->AddCircleFilled({cx, cy}, 9 * u, IM_COL32(232, 190, 20, 255), 24);
-        ImVec2 ys = font->CalcTextSizeA(size, FLT_MAX, 0, "Y");
-        dl->AddText(font, size, {cx - ys.x / 2, cy - ys.y / 2}, IM_COL32(40, 30, 0, 255), "Y");
-        text(cx + 15 * u, cy - size * 0.6f, size, kWhite, "Recomp Settings");
+        float cy = y0 + kLegendsY * u;
+        // a button and what it opens, ending at that x; returns where it starts
+        auto legend = [&](float right, const char* button, ImU32 fill, ImU32 ink, const char* what) {
+            float cx = right - font->CalcTextSizeA(size, FLT_MAX, 0, what).x - 15 * u;
+            dl->AddCircleFilled({cx, cy}, 10.5f * u, IM_COL32(20, 20, 20, 255), 24);
+            dl->AddCircleFilled({cx, cy}, 9 * u, fill, 24);
+            ImVec2 bs = font->CalcTextSizeA(size, FLT_MAX, 0, button);
+            dl->AddText(font, size, {cx - bs.x / 2, cy - bs.y / 2}, ink, button);
+            text(cx + 15 * u, cy - size * 0.6f, size, kWhite, what);
+            return cx - 10.5f * u;
+        };
+        float left = legend(gx + kLegendsLeft * u, "Y", IM_COL32(232, 190, 20, 255), IM_COL32(40, 30, 0, 255),
+                            "Recomp Settings");
+        legend(left - 12 * u, "X", IM_COL32(40, 90, 220, 255), kWhite, "Cheat Codes");
         return;
     }
 
@@ -458,24 +517,26 @@ void Ui(double) {
     float pw = std::min(vw * 0.9f, 560 * u), px = x0 + (vw - pw) / 2, py = y0 + 40 * u, ph = 400 * u;
     dl->AddRectFilled({px, py}, {px + pw, py + ph}, IM_COL32(8, 30, 110, 235), 14 * u);
     dl->AddRect({px, py}, {px + pw, py + ph}, IM_COL32(90, 170, 255, 255), 14 * u, 0, 2.5f * u);
-    text(px + 22 * u, py + 12 * u, 30 * u, kWhite, "Recomp Settings");
+    text(px + 22 * u, py + 12 * u, 30 * u, kWhite, cheats ? "Cheat Codes" : "Recomp Settings");
 
     float row_h = 24 * u, ry = py + 58 * u, size = 18 * u, language_y = 0;
-    for (int i = 0; i < kRows; i++, ry += row_h) {
+    for (int i = 0; i < (cheats ? int(kCheats) : int(kRows)); i++, ry += row_h) {
         bool cur = i == sel;
-        if (i == kLanguage) language_y = ry;
+        if (!cheats && i == kLanguage) language_y = ry;
         ImVec2 a{px + 16 * u, ry}, b{px + pw - 16 * u, ry + row_h - 5 * u};
         dl->AddRectFilled(a, b, cur ? kYellow : kBlue, 7 * u);
         ImU32 col = cur ? IM_COL32(20, 20, 20, 255) : kWhite;
         float ty = ry + (row_h - 5 * u - size) / 2 - size * 0.08f;
-        dl->AddText(font, size, {a.x + 12 * u, ty}, col, kRowNames[i]);
-        std::string v = Value(i);
-        if (cur && i < kQuit) v = "<  " + v + "  >";
+        dl->AddText(font, size, {a.x + 12 * u, ty}, col, cheats ? kCheatNames[i] : kRowNames[i]);
+        std::string v = cheats ? (g_cheats[i] ? "On" : "Off") : Value(i);
+        if (cur && (cheats || i < kQuit)) v = "<  " + v + "  >";
         ImVec2 vs = font->CalcTextSizeA(size, FLT_MAX, 0, v.c_str());
         dl->AddText(font, size, {b.x - 12 * u - vs.x, ty}, col, v.c_str());
     }
-    text(px + 22 * u, ry + 8 * u, 15 * u, IM_COL32(200, 225, 255, 255), kRowHelp[sel], pw - 44 * u);
-    text(px + 22 * u, py + ph - 30 * u, 15 * u, kWhite, "Up/Down: select     Left/Right: change     A: choose     B: back");
+    text(px + 22 * u, ry + 8 * u, 15 * u, IM_COL32(200, 225, 255, 255), cheats ? kCheatHelp[sel] : kRowHelp[sel], pw - 44 * u);
+    text(px + 22 * u, py + ph - 30 * u, 15 * u, kWhite,
+         cheats ? "Up/Down: select     A: turn on or off     B: back"
+                : "Up/Down: select     Left/Right: change     A: choose     B: back");
 
     if (list) {
         // the list drops from the Language row's value, kept inside the panel

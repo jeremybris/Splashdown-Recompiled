@@ -245,6 +245,7 @@ void ReadStagePalette(const State& s, int stage, const TextureDesc& d, StagePale
 // targets
 uint64_t MemSig(uint32_t data, uint32_t total);
 bool Changed(const TargetBase& t);
+void UpdateLayout(TargetBase& t, const Surface& s);
 bool LatchCpuWrite(TargetBase& t);
 std::vector<uint8_t> LatchCpuChanges(TargetBase& t);
 uint64_t TargetMapKey(uint32_t data, bool depth);

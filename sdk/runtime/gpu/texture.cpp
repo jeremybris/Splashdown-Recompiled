@@ -399,6 +399,67 @@ void DecodeLevel(const TextureDesc& d, uint32_t level, uint32_t face, const uint
             }
 }
 
+namespace {
+
+// one B, G, R, A pixel as the console's GPU stores it, false for a format it can't draw to
+bool PackPixel(uint32_t fmt, const uint8_t* c, uint8_t* o) {
+    uint32_t v;
+    switch (fmt) {
+        case 0x00: case 0x01: case 0x13: case 0x19: case 0x1B: case 0x1F:
+            o[0] = c[0];  // the 8 bit target is B8, whatever the texture format reads it as
+            return true;
+        case 0x17: case 0x28:
+            o[0] = c[0];
+            o[1] = c[1];
+            return true;
+        case 0x05: case 0x11: v = uint32_t(c[2] >> 3) << 11 | uint32_t(c[1] >> 2) << 5 | c[0] >> 3; break;
+        case 0x02: case 0x03: case 0x10: case 0x1C:
+            v = uint32_t(c[3] >> 7) << 15 | uint32_t(c[2] >> 3) << 10 | uint32_t(c[1] >> 3) << 5 | c[0] >> 3;
+            break;
+        default: return false;
+    }
+    o[0] = uint8_t(v);
+    o[1] = uint8_t(v >> 8);
+    return true;
+}
+
+}  // namespace
+
+ColorLayout SurfaceLayout(const Surface& s, uint32_t w, uint32_t h) {
+    ColorLayout l;
+    l.header_format = s.format;
+    TextureDesc d;
+    if (Describe(s.header, d) && !Format(d.format).depth && !Format(d.format).compressed) {
+        l.format = d.format;
+        l.bits = Format(d.format).bits;
+    }
+    if (l.bits == 32) {
+        l.pitch = (w * 4 + 63) & ~63u;
+    } else {
+        l.pitch = d.linear ? d.pitch : w * l.bits / 8;
+    }
+    l.bytes = l.pitch * h;
+    return l;
+}
+
+void WriteColor(const ColorLayout& l, uint32_t w, uint32_t h, const uint8_t* px, size_t row_pitch, uint8_t* guest) {
+    if (l.bits == 32) {
+        for (uint32_t y = 0; y < h; y++) std::memcpy(guest + size_t(y) * l.pitch, px + y * row_pitch, size_t(w) * 4);
+        return;
+    }
+    const uint32_t bpp = l.bits / 8;
+    const bool swizzled = Format(l.format).swizzled;
+    uint32_t mx = 0, my = 0, mz = 0;
+    if (swizzled) SwizzleMasks(w, h, 1, mx, my, mz);
+    for (uint32_t y = 0; y < h; y++) {
+        const uint8_t* row = px + y * row_pitch;
+        const size_t line = swizzled ? size_t(Deposit(y, my)) * bpp : size_t(y) * l.pitch;
+        for (uint32_t x = 0; x < w; x++) {
+            if (!PackPixel(l.format, row + size_t(x) * 4, guest + line + size_t(swizzled ? Deposit(x, mx) : x) * bpp)) return;
+        }
+    }
+}
+
 uint32_t LinearColorFormat(uint32_t f) {
     switch (f) {
         case 0x06: return 0x12;

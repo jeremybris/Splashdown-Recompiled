@@ -309,7 +309,8 @@ private:
     void SetViewportScissor(const State& s, uint32_t gw);
     void CaptureTextures(const State& s, const DrawTextures& stages);
     void DrawGeometry(const Assembled& a);
-    UINT Stream(const void* p, UINT size, UINT align, ComPtr<ID3D11Buffer>& buf);
+    bool ReserveRing(const Assembled& a);
+    UINT Stream(const void* p, UINT size, UINT align, bool in_ring, ComPtr<ID3D11Buffer>& buf);
 
     // visibility tests
     uint32_t BeginCountedDraw(const State& s);
@@ -439,6 +440,7 @@ private:
         ComPtr<ID3D11Texture2D> down;
         uint32_t gw = 0;
         uint32_t gh = 0;
+        ColorLayout layout;
         uint32_t next = 0;
         std::vector<uint8_t> px;  // under late_lock_, rows at GuestPitch
         uint64_t px_frame = 0;
@@ -801,7 +803,10 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
     uint64_t key = SizedTargetKey(data, depth, gw, gh);
     UpdateTargetUsed(data);
     auto it = targets_.find(key);
-    if (it != targets_.end() && it->second.gw == gw && it->second.gh == gh) return &it->second;
+    if (it != targets_.end() && it->second.gw == gw && it->second.gh == gh) {
+        UpdateLayout(it->second, s);
+        return &it->second;
+    }
     if (it != targets_.end()) {
         if (bound_rt_ == &it->second || bound_ds_ == &it->second) bound_rt_ = bound_ds_ = nullptr;
         targets_.erase(it);
@@ -813,7 +818,8 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
     if (!CreateTargetResource(t) || !CreateTargetViews(t)) return nullptr;
     g_perf.targets++;
     t.data = data;
-    t.bytes = depth ? gw * gh * 4 : GuestPitch(gw) * gh;
+    t.layout = SurfaceLayout(s, gw, gh);
+    t.bytes = depth ? gw * gh * 4 : t.layout.bytes;
     t.epoch = DirtyEpoch(data);
     t.sig = MemSig(data, t.bytes);
     auto& ref = targets_[key] = std::move(t);
@@ -1447,10 +1453,24 @@ void D3D11Backend::SetViewportScissor(const State& s, uint32_t gw) {
     ctx_->RSSetScissorRects(1, &rect);
 }
 
-// size bytes of p into the ring at the returned offset, or into a buffer of their own when they don't fit it
-UINT D3D11Backend::Stream(const void* p, UINT size, UINT align, ComPtr<ID3D11Buffer>& buf) {
+constexpr UINT kVertexAlign = 16;
+constexpr UINT kIndexAlign = 4;
+
+UINT IndexBytes(const Assembled& a) { return a.index_count * (a.index16 ? 2 : 4); }
+
+// Room for everything a draw streams: a wrap between two of its buffers would discard the first ones before the draw
+// reads them. False when the ring can't hold it all.
+bool D3D11Backend::ReserveRing(const Assembled& a) {
+    uint64_t need = uint64_t(IndexBytes(a)) + kIndexAlign;
+    for (uint32_t i = 0; i < a.buffer_count; i++) need += uint64_t(a.buffers[i].bytes) + kVertexAlign;
+    if (ring_pos_ + need > kRingBytes) ring_pos_ = kRingBytes;  // the next write discards
+    return need <= kRingBytes;
+}
+
+// size bytes of p into the ring at the returned offset, or into a buffer of their own
+UINT D3D11Backend::Stream(const void* p, UINT size, UINT align, bool in_ring, ComPtr<ID3D11Buffer>& buf) {
     g_perf.upload += size;
-    if (size > kRingBytes) {
+    if (!in_ring) {
         g_perf.overflow++;
         D3D11_BUFFER_DESC bd{size, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER, 0, 0, 0};
         D3D11_SUBRESOURCE_DATA init{p, 0, 0};
@@ -1477,9 +1497,10 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
     ID3D11Buffer* raw[16];
     UINT strides[16];
     UINT offsets[16];
+    bool in_ring = ReserveRing(a);
     for (uint32_t i = 0; i < a.buffer_count; i++) {
         const VertexBuffer& b = a.buffers[i];
-        offsets[i] = Stream(b.src, b.bytes, 16, bufs[i]);
+        offsets[i] = Stream(b.src, b.bytes, kVertexAlign, in_ring, bufs[i]);
         raw[i] = bufs[i].Get();
         strides[i] = b.stride;
     }
@@ -1490,8 +1511,7 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
         return;
     }
     ComPtr<ID3D11Buffer> ib;
-    UINT ibytes = a.index_count * (a.index16 ? 2 : 4);
-    UINT at = Stream(a.index_src, ibytes, 4, ib);
+    UINT at = Stream(a.index_src, IndexBytes(a), kIndexAlign, in_ring, ib);
     ctx_->IASetIndexBuffer(ib.Get(), a.index16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, at);
     ctx_->DrawIndexed(a.index_count, 0, a.base_vertex);
 }
@@ -2058,10 +2078,9 @@ void D3D11Backend::Sync(uint32_t data, uint32_t) {
     if (!src.res) return;
     std::vector<uint8_t> px;
     if (!ReadBack(src.res, t.gw, t.gh, px)) return;
-    // color targets are 32 bit linear in guest memory, the pitch rounds to 64 bytes
-    uint32_t pitch = GuestPitch(t.gw);
-    uint8_t* guest = static_cast<uint8_t*>(kernel::HostPtr(data));
-    for (uint32_t y = 0; y < t.gh; y++) std::memcpy(guest + size_t(y) * pitch, &px[size_t(y) * t.gw * 4], t.gw * 4);
+    WriteColor(t.layout, t.gw, t.gh, px.data(), size_t(t.gw) * 4, static_cast<uint8_t*>(kernel::HostPtr(data)));
+    // a narrower format has lost bits to compare: its signature tells CPU writes, which then replace the whole picture
+    if (t.layout.bits != 32) px.clear();
     t.read = std::move(px);
     t.drawn = false;
     t.sig = MemSig(t.data, t.bytes);
@@ -2083,9 +2102,7 @@ bool D3D11Backend::DeliverLateView(uint32_t data, uint32_t view) {
     if (view == kLockView && presents_seen_.load() - l.px_frame > uint64_t(kLateCopies) + 1) return false;
     auto [there, first] = late_in_guest_.try_emplace(data, view);
     if (first || there->second != view || l.px_seq > l.delivered) {
-        uint32_t pitch = GuestPitch(l.gw);
-        uint8_t* dst = static_cast<uint8_t*>(kernel::HostPtr(data));
-        for (uint32_t y = 0; y < l.gh; y++) std::memcpy(dst + size_t(y) * pitch, &l.px[size_t(y) * pitch], l.gw * 4);
+        WriteColor(l.layout, l.gw, l.gh, l.px.data(), GuestPitch(l.gw), static_cast<uint8_t*>(kernel::HostPtr(data)));
         l.delivered = l.px_seq;
         there->second = view;
     }
@@ -2151,6 +2168,7 @@ void D3D11Backend::ResetLate(Late& l, const Target& t) {
     l = Late{};
     l.gw = t.gw;
     l.gh = t.gh;
+    l.layout = t.layout;
 }
 
 // src into the next slot's staging copy, made on first use, with a query that tells when it is done
@@ -2255,7 +2273,7 @@ void D3D11Backend::RecordLateView(uint32_t data, uint32_t view) {
     t.read.clear();
     std::lock_guard lock(late_lock_);
     Late& l = late_[LateKey(data, view)];
-    if (l.gw != t.gw || l.gh != t.gh) ResetLate(l, t);
+    if (l.gw != t.gw || l.gh != t.gh || l.layout.format != t.layout.format) ResetLate(l, t);
     // a copy for a later lock, unless the GPU is a whole ring behind
     if (l.pending[l.next]) return;
     CopySource src = PrepareCopySource(t, {.into = l.down.Get()});

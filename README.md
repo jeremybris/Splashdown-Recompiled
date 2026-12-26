@@ -35,6 +35,13 @@ skipped. Changes apply at once and are saved to `settings.toml`. Its last two ro
 text at their proper shape: menus sit in the middle of the picture over a background that still fills it, and in
 a race the HUD keeps to its corners (while paused it moves to the middle with the pause menu). Auto turns it on when the resolution is 3:2 or wider.
 
+Cheat Codes: on the game's Options page press X (A on the keyboard). The menu turns each of the game's own cheats on or
+off, with no code to type: all stages, characters, wetsuits and ending movies, hard tracks with normal AI, expert AI, a
+full performance meter, no knock-offs, and a UFO, an F-18 or the usual ghost in Time Trials (one of the three at a
+time; with none on the game shows the usual ghost). All are off by default and are kept in `settings.toml`. The unlock
+cheats do not touch the player's own progress: what was earned is what the game saves, and it is back when they are
+off. Typing a code on the game's own cheat screen still works and turns its cheat on in this menu.
+
 Language: the menu's Language row (A opens the list) sets the console language the game follows, as `language` in
 `settings.toml`. The list is the ten most spoken languages: English, Chinese, Hindi, Spanish, French, Arabic, Bengali,
 Portuguese, Russian and Urdu. This disc has text for English, Spanish and French; the others are placeholders and play
@@ -85,7 +92,7 @@ build, menus, a race, the Recomp Settings menu, windowed and borderless modes an
 drivers, a native desktop session, controllers, rumble, surround sound, the Steam Deck, and distributions with an
 older glibc than the build machine's.
 
-`./build.sh` builds it from source (its header lists the packages) and `./release.sh v1.2.2` packs the tarball.
+`./build.sh` builds it from source (its header lists the packages) and `./release.sh v1.3.0` packs the tarball.
 
 ## RecompLauncher
 
@@ -130,7 +137,8 @@ After changing `config/game.toml`, the recompiler runs again as part of the buil
 - `sdk/runtime/app/linux.cpp`, `app/game_code_posix.cpp`, `audio/sdl_audio.cpp`, `compat/linux/` — the Linux host:
   SDL window and event loop, the first-start code build, sound output, and stand-ins for the Windows headers the
   shared renderer code includes (new)
-- `src/common/recomp_menu.cpp` — the Recomp Settings menu (an overlay drawn with ImGui)
+- `src/common/recomp_menu.cpp` — the Recomp Settings and Cheat Codes menus (an overlay drawn with ImGui)
+- `src/common/cheats.cpp` — the cheats, and keeping the player's progress apart from the unlock cheats
 - `recomplauncher.json` — what RecompLauncher needs to set the game up and show its settings
 - `src/common/keyboard.cpp` — keyboard as controller 1, and scripted input for tests
 - `generated/` — recompiler output

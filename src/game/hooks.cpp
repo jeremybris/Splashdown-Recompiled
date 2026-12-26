@@ -52,6 +52,12 @@ namespace recomp {
 extern bool g_skip_intros;  // the Recomp Settings menu's Skip Intros, kept in the settings file
 void OnOptionsEnter(uint32_t manager);
 void OnOptionsMenuButton();
+void OnOptionsCheatButton();
+void BeginProgress();
+void EndProgress();
+void ResetCheats();
+void BeginCodeEntry();
+void EndCodeEntry();
 }  // namespace recomp
 
 static bool KeepIntro() {
@@ -182,11 +188,49 @@ void OptionsPageEnter(X86Context& ctx, uint8_t* base) {
 }
 
 // JetskiUIPageOptions' action handler (000B73C0, the action its second argument): action 7 is the Y button, which the
-// page does not use, and opens the Recomp Settings menu.
+// page does not use, and opens the Recomp Settings menu. Action 5 is X, unused too, and opens Cheat Codes.
 void OptionsPageAction(X86Context& ctx, uint8_t* base) {
     uint32_t action;
     std::memcpy(&action, base + ctx.esp + 8, 4);
     if (action == 7) recomp::OnOptionsMenuButton();
+    if (action == 5) recomp::OnOptionsCheatButton();
+}
+
+// ---- cheats ----
+// An unlock cheat shows the game full lists of courses, riders, wetsuits and endings in place of the player's progress
+// (src/common/cheats.cpp). The functions that write the progress, or copy it to and from the save, get the real lists.
+#define WITH_PROGRESS(name)                        \
+    X86_EXTERN_FUNC(__imp__##name);                \
+    X86_FUNC(name) {                               \
+        recomp::BeginProgress();                   \
+        __imp__##name(ctx, base);                  \
+        recomp::EndProgress();                     \
+    }
+WITH_PROGRESS(sub_0006EFA0)  // copies the options to the save's image
+WITH_PROGRESS(sub_0007BA20)  // reads the save and copies it to the options
+WITH_PROGRESS(sub_0005ECD0)  // championship race won: the next course, the hard championship's last rider
+WITH_PROGRESS(sub_0005E6F0)  // that race started over: takes them back
+WITH_PROGRESS(sub_0005F110)  // that race left: the ending seen
+WITH_PROGRESS(sub_000B4DB0)  // the page that announces a new course
+WITH_PROGRESS(sub_0005F4D0)  // challenge won: the rider
+WITH_PROGRESS(sub_0005F780)  // challenge started over: takes the rider back
+WITH_PROGRESS(sub_00065F30)  // a wetsuit pickup appears only while its wetsuit is missing
+WITH_PROGRESS(sub_000653A0)  // wetsuit picked up
+#undef WITH_PROGRESS
+
+// JetskiGameOptions' constructor
+X86_EXTERN_FUNC(__imp__sub_0007C130);
+X86_FUNC(sub_0007C130) {
+    recomp::ResetCheats();
+    __imp__sub_0007C130(ctx, base);
+}
+
+// the text entry page's Done, which compares the text with the codes
+X86_EXTERN_FUNC(__imp__sub_000A9800);
+X86_FUNC(sub_000A9800) {
+    recomp::BeginCodeEntry();
+    __imp__sub_000A9800(ctx, base);
+    recomp::EndCodeEntry();
 }
 
 // ---- widescreen: the 2D layer ----

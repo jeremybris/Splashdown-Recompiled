@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "gpu/texture.h"
+
 namespace gpu {
 
 // what every backend keeps of a console surface it draws into: its console and host size and format, what the CPU
@@ -12,6 +14,7 @@ struct TargetBase {
     bool depth = false;
     uint32_t gw = 0, gh = 0, w = 0, h = 0;
     uint32_t data = 0, bytes = 0;
+    ColorLayout layout;  // a colour target's
     uint64_t epoch = 0, sig = 0;  // last lock seen, guest memory as last matched
     bool drawn = false;           // the GPU wrote it since the last readback
     float w_scale = 0;            // a depth target drawn as a w buffer: zparams.x of those draws, else 0

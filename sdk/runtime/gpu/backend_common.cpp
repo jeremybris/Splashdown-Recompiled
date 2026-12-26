@@ -278,6 +278,17 @@ bool Changed(const TargetBase& t) {
     return false;
 }
 
+// the title made a surface of another format at the address and size of a colour target
+void UpdateLayout(TargetBase& t, const Surface& s) {
+    if (t.depth || t.layout.header_format == s.format) return;
+    uint32_t format = t.layout.format;
+    t.layout = SurfaceLayout(s, t.gw, t.gh);
+    if (t.layout.format == format) return;
+    t.bytes = t.layout.bytes;
+    t.read.clear();
+    t.sig = MemSig(t.data, t.bytes);
+}
+
 // a lock alone proves nothing, reads lock too: only changed bytes mean the CPU wrote it
 bool LatchCpuWrite(TargetBase& t) {
     uint64_t e = DirtyEpoch(t.data);

@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "cheats.h"
 #include "core/input.h"
 
 namespace keyboard {
@@ -35,7 +36,19 @@ const app::GameInfo app::kGame = {
     .splash = L"splash",                  // optional splash.png or splash.bmp beside the exe
     .missing = L"Put the game in the assets folder: its disc image (.iso), or default.xbe with its folders beside it.",
     .images = {{"default.xbe", "Splashdown"}},  // each recompiled xbe and its exe, for title launches
-    .options = {{"skip_intros", &recomp::g_skip_intros, nullptr}},                     // game settings kept in the settings file
+    // game settings kept in the settings file
+    .options = {{"skip_intros", &recomp::g_skip_intros, nullptr},
+                {"cheat_all_stages", &recomp::g_cheats[recomp::kCheatAllStages], nullptr},
+                {"cheat_all_characters", &recomp::g_cheats[recomp::kCheatAllCharacters], nullptr},
+                {"cheat_all_wetsuits", &recomp::g_cheats[recomp::kCheatAllWetsuits], nullptr},
+                {"cheat_all_endings", &recomp::g_cheats[recomp::kCheatAllEndings], nullptr},
+                {"cheat_hard_tracks_normal_ai", &recomp::g_cheats[recomp::kCheatHardTracksNormalAi], nullptr},
+                {"cheat_expert_ai", &recomp::g_cheats[recomp::kCheatExpertAi], nullptr},
+                {"cheat_max_performance", &recomp::g_cheats[recomp::kCheatMaxPerformance], nullptr},
+                {"cheat_no_knock_off", &recomp::g_cheats[recomp::kCheatNoKnockOff], nullptr},
+                {"cheat_race_ufo", &recomp::g_cheats[recomp::kCheatUfo], nullptr},
+                {"cheat_race_f18", &recomp::g_cheats[recomp::kCheatF18], nullptr},
+                {"cheat_race_ghost", &recomp::g_cheats[recomp::kCheatGhost], nullptr}},
     .load = nullptr,                      // reads more from the settings file's toml::table
     .save = nullptr,                      // writes more into it
     .init = nullptr,                      // after the settings load, before the window and boot

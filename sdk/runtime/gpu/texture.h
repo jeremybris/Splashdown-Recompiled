@@ -41,6 +41,18 @@ uint32_t TotalSize(const TextureDesc& d);
 void DecodeLevel(const TextureDesc& d, uint32_t level, uint32_t face, const uint8_t* guest, const uint32_t* palette,
                  std::vector<uint8_t>& out, uint32_t& row_pitch);
 
+// how a colour surface lies in guest memory
+struct ColorLayout {
+    uint32_t header_format = 0;  // D3DSurface Format the rest came from
+    uint32_t format = 0;         // D3DFORMAT
+    uint32_t bits = 32;          // per pixel
+    uint32_t pitch = 0;          // linear formats only
+    uint32_t bytes = 0;
+};
+ColorLayout SurfaceLayout(const Surface& s, uint32_t w, uint32_t h);
+// BGRA rows into guest memory as the surface's own format, never past its end
+void WriteColor(const ColorLayout& l, uint32_t w, uint32_t h, const uint8_t* px, size_t row_pitch, uint8_t* guest);
+
 uint32_t LinearColorFormat(uint32_t fmt);
 uint32_t LinearDepthFormat(uint32_t fmt);
 void SurfaceSize(const Surface& s, uint32_t& w, uint32_t& h);

@@ -542,6 +542,259 @@
       "group": "Game"
     },
     {
+      "id": "cheat_all_stages",
+      "label": "Unlock all stages",
+      "help": "Every course can be chosen. Your own progress is kept.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cheat_all_stages": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cheat_all_stages": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_all_stages": "false"
+      },
+      "group": "Cheats"
+    },
+    {
+      "id": "cheat_all_characters",
+      "label": "Unlock all characters",
+      "help": "Every rider can be chosen. Your own progress is kept.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cheat_all_characters": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cheat_all_characters": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_all_characters": "false"
+      },
+      "group": "Cheats"
+    },
+    {
+      "id": "cheat_all_wetsuits",
+      "label": "Unlock all wetsuits",
+      "help": "Every rider has every wetsuit. Your own progress is kept.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cheat_all_wetsuits": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cheat_all_wetsuits": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_all_wetsuits": "false"
+      },
+      "group": "Cheats"
+    },
+    {
+      "id": "cheat_all_endings",
+      "label": "Unlock all ending movies",
+      "help": "Every rider's ending movie can be watched. Your own progress is kept.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cheat_all_endings": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cheat_all_endings": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_all_endings": "false"
+      },
+      "group": "Cheats"
+    },
+    {
+      "id": "cheat_hard_tracks_normal_ai",
+      "label": "Hard tracks, normal AI",
+      "help": "The hard tracks are raced against riders of normal skill.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cheat_hard_tracks_normal_ai": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cheat_hard_tracks_normal_ai": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_hard_tracks_normal_ai": "false"
+      },
+      "group": "Cheats"
+    },
+    {
+      "id": "cheat_expert_ai",
+      "label": "Expert AI",
+      "help": "The other riders race at their best.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cheat_expert_ai": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cheat_expert_ai": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_expert_ai": "false"
+      },
+      "group": "Cheats"
+    },
+    {
+      "id": "cheat_max_performance",
+      "label": "Max performance meter",
+      "help": "The performance meter stays full.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cheat_max_performance": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cheat_max_performance": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_max_performance": "false"
+      },
+      "group": "Cheats"
+    },
+    {
+      "id": "cheat_no_knock_off",
+      "label": "Can't be knocked off",
+      "help": "Other riders cannot knock you off your Sea-Doo. Hitting a wall hard still can, as in the original game.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cheat_no_knock_off": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cheat_no_knock_off": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_no_knock_off": "false"
+      },
+      "group": "Cheats"
+    },
+    {
+      "id": "cheat_race_ufo",
+      "label": "Time Trial: race a UFO",
+      "help": "The ghost in Time Trials is a UFO. Turn on only one of the three Time Trial cheats.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cheat_race_ufo": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cheat_race_ufo": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_race_ufo": "false"
+      },
+      "group": "Cheats"
+    },
+    {
+      "id": "cheat_race_f18",
+      "label": "Time Trial: race an F-18",
+      "help": "The ghost in Time Trials is an F-18 jet. Turn on only one of the three Time Trial cheats.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cheat_race_f18": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cheat_race_f18": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_race_f18": "false"
+      },
+      "group": "Cheats"
+    },
+    {
+      "id": "cheat_race_ghost",
+      "label": "Time Trial: race the ghost",
+      "help": "The ghost in Time Trials is the rider you chose, as it is with no cheat on.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "cheat_race_ghost": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "cheat_race_ghost": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "cheat_race_ghost": "false"
+      },
+      "group": "Cheats"
+    },
+    {
       "id": "audio",
       "label": "Audio output",
       "help": "Automatic follows your sound device.",

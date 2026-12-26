@@ -804,6 +804,7 @@ private:
         Image down;
         uint32_t gw = 0;
         uint32_t gh = 0;
+        ColorLayout layout;
         uint32_t next = 0;
     };
     std::unordered_map<uint64_t, Late> late_;  // by LateKey
@@ -1795,7 +1796,10 @@ Target* VulkanBackend::EnsureTarget(const Surface& s, bool depth) {
     uint64_t key = SizedTargetKey(data, depth, gw, gh);
     UpdateTargetUsed(data);
     auto it = targets_.find(key);
-    if (it != targets_.end() && it->second.gw == gw && it->second.gh == gh) return &it->second;
+    if (it != targets_.end() && it->second.gw == gw && it->second.gh == gh) {
+        UpdateLayout(it->second, s);
+        return &it->second;
+    }
     if (it != targets_.end()) ReleaseTarget(it);
     Target t;
     t.depth = depth;
@@ -1804,7 +1808,8 @@ Target* VulkanBackend::EnsureTarget(const Surface& s, bool depth) {
     if (!CreateTargetResource(t)) return nullptr;
     g_perf.targets++;
     t.data = data;
-    t.bytes = depth ? gw * gh * 4 : GuestPitch(gw) * gh;
+    t.layout = SurfaceLayout(s, gw, gh);
+    t.bytes = depth ? gw * gh * 4 : t.layout.bytes;
     t.epoch = DirtyEpoch(data);
     t.sig = MemSig(data, t.bytes);
     auto& ref = targets_[key] = std::move(t);
@@ -3281,10 +3286,9 @@ void VulkanBackend::Sync(uint32_t data, uint32_t) {
     bool read = src && ReadBack(*src, t.gw, t.gh, px);
     Retire(down);
     if (!read) return;
-    // color targets are 32 bit linear in guest memory, the pitch rounds to 64 bytes
-    uint32_t pitch = GuestPitch(t.gw);
-    uint8_t* guest = static_cast<uint8_t*>(kernel::HostPtr(data));
-    for (uint32_t y = 0; y < t.gh; y++) std::memcpy(guest + size_t(y) * pitch, &px[size_t(y) * t.gw * 4], t.gw * 4);
+    WriteColor(t.layout, t.gw, t.gh, px.data(), size_t(t.gw) * 4, static_cast<uint8_t*>(kernel::HostPtr(data)));
+    // a narrower format has lost bits to compare: its signature tells CPU writes, which then replace the whole picture
+    if (t.layout.bits != 32) px.clear();
     t.read = std::move(px);
     t.drawn = false;
     t.sig = MemSig(t.data, t.bytes);
@@ -3316,9 +3320,7 @@ bool VulkanBackend::DeliverLateView(uint32_t data, uint32_t view) {
     auto [there, first] = late_in_guest_.try_emplace(data, view);
     if (first || there->second != view || l.value[best] > l.delivered) {
         const uint8_t* p = l.rb[best].mem.map;
-        uint32_t pitch = GuestPitch(l.gw);
-        uint8_t* dst = static_cast<uint8_t*>(kernel::HostPtr(data));
-        for (uint32_t y = 0; y < l.gh; y++) std::memcpy(dst + size_t(y) * pitch, p + size_t(y) * l.gw * 4, l.gw * 4);
+        WriteColor(l.layout, l.gw, l.gh, p, size_t(l.gw) * 4, static_cast<uint8_t*>(kernel::HostPtr(data)));
         l.delivered = l.value[best];
         there->second = view;
     }
@@ -3332,6 +3334,7 @@ void VulkanBackend::ResetLate(Late& l, const Target& t) {
     l = Late{};
     l.gw = t.gw;
     l.gh = t.gh;
+    l.layout = t.layout;
 }
 
 // src into the readback buffer of the slot, made on first use
@@ -3438,7 +3441,7 @@ void VulkanBackend::RecordLateView(uint32_t data, uint32_t view) {
     t.read.clear();
     std::lock_guard lock(late_lock_);
     Late& l = late_[LateKey(data, view)];
-    if (l.gw != t.gw || l.gh != t.gh) ResetLate(l, t);
+    if (l.gw != t.gw || l.gh != t.gh || l.layout.format != t.layout.format) ResetLate(l, t);
     // a copy for a later lock, unless the GPU is a whole ring behind
     uint32_t slot = l.next;
     if (l.value[slot] > Completed()) return;

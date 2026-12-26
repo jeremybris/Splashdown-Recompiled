@@ -504,6 +504,7 @@ private:
         uint64_t delivered = 0;
         uint32_t gw = 0;
         uint32_t gh = 0;
+        ColorLayout layout;
         uint32_t row_pitch = 0;
         uint32_t next = 0;
     };
@@ -914,7 +915,10 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
     if (ext_ && !ext_->TargetKey(s, depth, alt)) return nullptr;
     TargetSlot slot = FindTargetSlot(s, depth, alt);
     UpdateTargetUsed(slot.data);
-    if (slot.sized) return &slot.it->second;
+    if (slot.sized) {
+        UpdateLayout(slot.it->second, s);
+        return &slot.it->second;
+    }
     if (slot.it != targets_.end()) ReleaseTarget(slot.it);
     Target t;
     t.depth = depth;
@@ -925,8 +929,8 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
     // an empty pool drops the new resource with t
     if (!CreateTargetView(t)) return nullptr;
     t.data = slot.data;
-    t.bytes = GuestPitch(slot.gw) * slot.gh;
-    if (depth) t.bytes = slot.gw * slot.gh * 4;
+    t.layout = SurfaceLayout(s, slot.gw, slot.gh);
+    t.bytes = depth ? slot.gw * slot.gh * 4 : t.layout.bytes;
     t.epoch = DirtyEpoch(slot.data);
     t.sig = MemSig(slot.data, t.bytes);
     auto& ref = targets_[slot.key] = std::move(t);
@@ -2500,10 +2504,9 @@ void D3D12Backend::Sync(uint32_t data, uint32_t) {
     if (!src.res) return;
     std::vector<uint8_t> px;
     if (!ReadBack(src.res, t.gw, t.gh, px)) return;
-    // color targets are 32 bit linear in guest memory, the pitch rounds to 64 bytes
-    uint32_t pitch = GuestPitch(t.gw);
-    uint8_t* guest = static_cast<uint8_t*>(kernel::HostPtr(data));
-    for (uint32_t y = 0; y < t.gh; y++) std::memcpy(guest + size_t(y) * pitch, &px[size_t(y) * t.gw * 4], t.gw * 4);
+    WriteColor(t.layout, t.gw, t.gh, px.data(), size_t(t.gw) * 4, static_cast<uint8_t*>(kernel::HostPtr(data)));
+    // a narrower format has lost bits to compare: its signature tells CPU writes, which then replace the whole picture
+    if (t.layout.bits != 32) px.clear();
     t.read = std::move(px);
     t.drawn = false;
     t.sig = MemSig(t.data, t.bytes);
@@ -2546,9 +2549,7 @@ bool D3D12Backend::DeliverLateView(uint32_t data, uint32_t view) {
         // the last row is not padded to the pitch: a range to the end of the pitch fails to map
         D3D12_RANGE rr{0, size_t(l.row_pitch) * (l.gh - 1) + l.gw * 4};
         if (FAILED(l.rb[best]->Map(0, &rr, reinterpret_cast<void**>(&p)))) return false;
-        uint32_t pitch = GuestPitch(l.gw);
-        uint8_t* dst = static_cast<uint8_t*>(kernel::HostPtr(data));
-        for (uint32_t y = 0; y < l.gh; y++) std::memcpy(dst + size_t(y) * pitch, p + size_t(y) * l.row_pitch, l.gw * 4);
+        WriteColor(l.layout, l.gw, l.gh, p, l.row_pitch, static_cast<uint8_t*>(kernel::HostPtr(data)));
         D3D12_RANGE none{0, 0};
         l.rb[best]->Unmap(0, &none);
         l.delivered = l.fence[best];
@@ -2567,6 +2568,7 @@ void D3D12Backend::ResetLate(Late& l, const Target& t) {
     l = Late{};
     l.gw = t.gw;
     l.gh = t.gh;
+    l.layout = t.layout;
 }
 
 // the target as a guest sized BGRA copy source, shrunk into l.down when it is not one already
@@ -2708,7 +2710,7 @@ void D3D12Backend::RecordLateView(uint32_t data, uint32_t view) {
     t.read.clear();
     std::lock_guard lock(late_lock_);
     Late& l = late_[LateKey(data, view)];
-    if (l.gw != t.gw || l.gh != t.gh) {
+    if (l.gw != t.gw || l.gh != t.gh || l.layout.format != t.layout.format) {
         if (diag::Perf()) LOG_FIRST(16, "perf: late %08X ring reset, %ux%u -> %ux%u", data, l.gw, l.gh, t.gw, t.gh);
         ResetLate(l, t);
     }
