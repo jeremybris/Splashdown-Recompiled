@@ -92,7 +92,7 @@ build, menus, a race, the Recomp Settings menu, windowed and borderless modes an
 drivers, a native desktop session, controllers, rumble, surround sound, the Steam Deck, and distributions with an
 older glibc than the build machine's.
 
-`./build.sh` builds it from source (its header lists the packages) and `./release.sh v1.3.0` packs the tarball.
+`./build.sh` builds it from source (its header lists the packages) and `./release.sh v1.3.1` packs the tarball.
 
 ## RecompLauncher
 

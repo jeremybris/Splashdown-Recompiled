@@ -1492,8 +1492,20 @@ STREAM(GetInfo, 2) {
     W32(info + 12, 0);
     return 0;
 }
+// A title takes a stream without the playing bit for finished: it starts the next sound over it, or flushes what is
+// still queued. A started stream whose packets ran out without a discontinuity is starved, which counts as paused.
 STREAM(GetStatus, 2) {
-    W32(a[1], v.packets.size() < v.max_packets ? 1u : 0u);  // XMEDIASTATUS_ACCEPT_INPUT
+    constexpr uint32_t kReady = 0x1;  // DSSTREAMSTATUS
+    constexpr uint32_t kPlaying = 0x10000;
+    constexpr uint32_t kPaused = 0x20000;
+    constexpr uint32_t kStarved = 0x40000;
+    uint32_t status = v.packets.size() < v.max_packets ? kReady : 0;
+    if (v.active) {
+        bool starved = v.packets.empty();
+        status |= v.paused || starved ? kPaused : kPlaying;
+        if (starved) status |= kStarved;
+    }
+    W32(a[1], status);
     return 0;
 }
 STREAM(Process, 3) {
